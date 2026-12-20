@@ -747,7 +747,7 @@ export function getNextRunnableTask(state: KozaMemoryState): ResearchTask | null
   const now = Date.now();
   const candidates = (state.researchTasks || []).filter(
     (t) =>
-      (t.status === 'planlandi' || (t.status === 'duraklatildi' && !t.pausedByUser)) &&
+      !t.pausedByUser && (t.status === 'planlandi' || t.status === 'duraklatildi') &&
       (!t.nextRetryAt || t.nextRetryAt <= now),
   );
   if (candidates.length === 0) return null;
