@@ -942,7 +942,7 @@ export function AcraBasliderConsole({
                               </span>
                             </div>
                             <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                              {roleTag} · Güven %{Math.round(sp.confidence * 100)}
+                              {roleTag} · Ajan öz-değerlendirmesi %{Math.round(sp.confidence * 100)}
                             </div>
                             <div className="text-[11px] text-slate-600 dark:text-slate-300 mt-1">
                               {sp.summary}
@@ -953,7 +953,22 @@ export function AcraBasliderConsole({
                           </span>
                         </button>
                         {isOpen && (
-                          <div className="pt-2 border-t border-slate-200/60 dark:border-slate-800/60 space-y-1 text-[11px] text-slate-600 dark:text-slate-300">
+                          <div className="pt-2 border-t border-slate-200/60 dark:border-slate-800/60 space-y-2 text-[11px] text-slate-600 dark:text-slate-300">
+                            {typeof sp.routingScore === 'number' && (
+                              <div className="rounded-lg bg-slate-50 dark:bg-[#161D2A] p-2 space-y-1">
+                                <div className="font-semibold text-slate-700 dark:text-slate-200">
+                                  Görev eşleşmesi: %{sp.routingScore}
+                                </div>
+                                {sp.routingReasons?.map((reason, idx) => (
+                                  <div key={idx}>• {reason}</div>
+                                ))}
+                                <div className="pt-1 text-slate-500 dark:text-slate-400">
+                                  Kanıt seviyesi: {sp.evidenceGrade === 'heuristic'
+                                    ? 'Sezgisel bulgu; tek başına doğrulanmış bilgi değildir.'
+                                    : 'Önerme/kural içeren çıktı; bağımsız denetim sonucuna tabidir.'}
+                                </div>
+                              </div>
+                            )}
                             {sp.findings.map((f, idx) => (
                               <div key={idx} className="whitespace-pre-wrap font-sans">
                                 • {f}
