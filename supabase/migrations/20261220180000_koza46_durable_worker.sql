@@ -1,7 +1,6 @@
 -- Durable, per-user Koza worker on Supabase. Additive; does not touch NETROTA tables.
-create schema if not exists net;
 create extension if not exists pg_cron with schema pg_catalog;
-create extension if not exists pg_net with schema net;
+create extension if not exists pg_net;
 
 alter table public.koza_tasks
   add column if not exists lease_until timestamptz,
