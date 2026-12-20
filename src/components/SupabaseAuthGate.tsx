@@ -1,9 +1,10 @@
-import {FormEvent, useEffect, useState} from 'react';
+import {useEffect, useState} from 'react';
+import type {FormEvent, ReactNode} from 'react';
 import type {Session} from '@supabase/supabase-js';
 import {LogOut, LockKeyhole, Mail, ShieldCheck} from 'lucide-react';
 import {supabase} from '../lib/supabase';
 
-export function SupabaseAuthGate({children}: {children: React.ReactNode}) {
+export function SupabaseAuthGate({children}: {children: ReactNode}) {
   const [session, setSession] = useState<Session | null>(null);
   const [loading, setLoading] = useState(true);
   const [mode, setMode] = useState<'signin'|'signup'>('signin');
