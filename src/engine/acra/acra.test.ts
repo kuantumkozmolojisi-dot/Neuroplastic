@@ -6,6 +6,10 @@ import {
   runDepotIntakeRouter,
   verifyDepotDispatchesAndDeliver,
 } from './acraKnowledgePipeline';
+import {
+  attachTurkishCopula,
+  compareWordsLexicalAndSemantic,
+} from './acraLanguageSynthesis';
 
 describe('BAŞLİDER ACRA 1.0 — Otonom Bilişsel Çekirdek ve Doğrulama Testleri', () => {
   it('1. Daha önce açıkça verilmemiş bir sonucu bağımsız tümdengelimle üretir (ilk sürüm tamamlanma kriteri)', () => {
@@ -308,5 +312,99 @@ describe('BAŞLİDER ACRA 1.0 — Otonom Bilişsel Çekirdek ve Doğrulama Testl
     expect(trace.phase).toBe('yerelden_bilindi');
     expect(trace.finalSession.inferences.some((i) => i.mode === 'abduksiyon')).toBe(true);
     expect(trace.finalSession.hypotheses.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it('15. Sentez Uzmanı ilgisiz OpenAlex/kısaltma gürültüsünü eleyerek "Elma nedir?" için net Türkçe tanım üretir', async () => {
+    const mem0 = createInitialAcraMemory();
+    const noisySearchExecutor = async () => ({
+      sources: [
+        {
+          id: 'src-noise-openalex',
+          title: 'ELMA: Extended Laser Microprobe Analysis of Silicon',
+          url: 'https://openalex.org/W999999',
+          adapter: 'openalex' as const,
+          kind: 'akademik' as const,
+          credibilityScore: 95,
+          credibilityNote: 'Akademik yayın',
+          retrievedAt: Date.now(),
+          outdated: false,
+          excerpt:
+            '"ELMA: Extended Laser Microprobe Analysis of Silicon" başlıklı akademik çalışma (2024).',
+        },
+        {
+          id: 'src-wiki-elma-real',
+          title: 'Elma',
+          url: 'https://tr.wikipedia.org/wiki/Elma',
+          adapter: 'wikipedia_tr' as const,
+          kind: 'ansiklopedi' as const,
+          credibilityScore: 88,
+          credibilityNote: 'Vikipedi TR',
+          retrievedAt: Date.now(),
+          outdated: false,
+          excerpt:
+            'Elma, gülgiller familyasından kültürü yapılan bir meyve ağacı ve bu ağacın yenilebilir meyvesidir. Dünya genelinde ılıman iklimlerde yaygın biçimde yetiştirilir.',
+        },
+      ],
+      errors: [] as string[],
+    });
+
+    const trace = await runAutonomousKnowledgePipeline('Elma nedir?', mem0, {
+      searchExecutor: noisySearchExecutor,
+    });
+
+    expect(trace.synthesizedKnowledgeAnswer.toLowerCase()).toContain('gülgiller');
+    expect(trace.synthesizedKnowledgeAnswer.toLowerCase()).not.toContain('başlıklı akademik çalışma');
+    expect(trace.synthesizedKnowledgeAnswer.toLowerCase()).not.toContain('laser microprobe');
+  });
+
+  it('16. Sözcük Doğrulama & Cümle İnşa Uzmanı aynı/eş anlam/kök/zıt kelimeleri ayırır ve uyumlu Türkçe cümle kurar', () => {
+    const mem0 = createInitialAcraMemory();
+
+    const syn = compareWordsLexicalAndSemantic('sözcük', 'kelime', mem0);
+    expect(syn.relationType).toBe('es_anlamli');
+    expect(syn.isEquivalentMeaning).toBe(true);
+
+    const rootEq = compareWordsLexicalAndSemantic('kitap', 'kitabı', mem0);
+    expect(rootEq.relationType).toBe('ayni_kok');
+    expect(rootEq.isEquivalentMeaning).toBe(true);
+
+    const ant = compareWordsLexicalAndSemantic('büyük', 'küçük', mem0);
+    expect(ant.relationType).toBe('zit_anlamli');
+    expect(ant.isEquivalentMeaning).toBe(false);
+
+    expect(attachTurkishCopula('meyve')).toBe('meyvedir');
+    expect(attachTurkishCopula('kitap')).toBe('kitaptır');
+
+    const res = runBasliderAcra(
+      '"sözcük" ve "kelime" aynı mı? Ayrıca "akıl" kavramı için cümle kur.',
+      mem0,
+    );
+    const sentenceSpec = res.specialistContributions.find(
+      (c) => c.agentId === 'acra-uzman-cumle',
+    );
+    expect(sentenceSpec).toBeDefined();
+    expect(sentenceSpec!.findings.some((f) => f.toLowerCase().includes('eş anlamlı'))).toBe(true);
+    expect(sentenceSpec!.findings.some((f) => f.includes('Cümle'))).toBe(true);
+  });
+
+  it('17. Yüksek Mantık Uzmanı karşıt-olumlu + zincir boşluğu tespit eder, Matematik Uzmanı doğrusal denklem çözer', () => {
+    const mem0 = createInitialAcraMemory();
+    const res = runBasliderAcra(
+      'Yağmur yağarsa zemin ıslanır. Trafik yoğunlaşırsa ulaşım gecikir. Ayrıca 2x + 4 = 14 denklemini çöz.',
+      mem0,
+    );
+
+    const highLogic = res.specialistContributions.find(
+      (c) => c.agentId === 'acra-uzman-yuksek-mantik',
+    );
+    const mathSpec = res.specialistContributions.find(
+      (c) => c.agentId === 'acra-uzman-matematik',
+    );
+
+    expect(highLogic).toBeDefined();
+    expect(highLogic!.findings.some((f) => f.toLowerCase().includes('karşıt-olumlu'))).toBe(true);
+    expect(highLogic!.findings.some((f) => f.toLowerCase().includes('eksik köprü'))).toBe(true);
+    expect(mathSpec).toBeDefined();
+    expect(mathSpec!.findings.some((f) => f.includes('x = 5'))).toBe(true);
   });
 });

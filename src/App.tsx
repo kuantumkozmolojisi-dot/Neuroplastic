@@ -224,7 +224,7 @@ export default function App() {
     geminiConfigured: false,
     modelLabel: 'Harici model bağlı değil (Statik/Tarayıcı modu)',
     dailyQueriesUsed: 0,
-    dailyQueryLimit: 500,
+    dailyQueryLimit: 5000,
     serverTaskCount: 0,
   });
   const [isDark, setIsDark] = useState<boolean>(() => {
@@ -1297,7 +1297,7 @@ export default function App() {
             onDeleteMicroAgent={handleDeleteMicroAgent}
             onUpdateQuota={(nextLimit) =>
               handleUpdateModelConfig({
-                maxDailyWebQueries: Math.max(10, Math.min(2000, nextLimit)),
+                maxDailyWebQueries: Math.max(100, Math.min(20000, nextLimit)),
               })
             }
             onOpenResults={() => {

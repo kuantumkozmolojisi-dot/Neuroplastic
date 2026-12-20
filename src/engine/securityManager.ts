@@ -105,7 +105,7 @@ export function consumeWebQueryQuota(state: KozaMemoryState, count: number = 1):
   if (!state.modelConfig) {
     state.modelConfig = {
       activeAdapter: 'yerel_hibrit',
-      maxDailyWebQueries: 500,
+      maxDailyWebQueries: 5000,
       usedWebQueriesToday: 0,
       lastQueryDate: today,
       allowAutonomousWebSearch: true,

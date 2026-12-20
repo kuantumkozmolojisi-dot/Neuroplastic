@@ -125,6 +125,7 @@ export function runBasliderAcra(
         board,
         bus,
         cycle,
+        memory: prevMemory,
         selectedAgentIds: options.selectedAgentIds,
       });
       contribs.forEach((c) => addSpecialistContribution(board, c));
@@ -301,10 +302,31 @@ export function runBasliderAcra(
     );
   }
   const mathContrib = board.specialistContributions.find(
-    (c) => c.agentId === 'acra-uzman-matematik' && c.auditStatus !== 'reddedildi' && c.findings.some((f) => f.includes('Orantı') || f.includes('Yüzde') || f.includes('İstatistik')),
+    (c) =>
+      c.agentId === 'acra-uzman-matematik' &&
+      c.auditStatus !== 'reddedildi' &&
+      c.findings.some((f) => /Orantı|Yüzde|İstatistik|Lineer denklem/.test(f)),
   );
   if (mathContrib) {
     answerParts.push(mathContrib.summary);
+  }
+  const lexContrib = board.specialistContributions.find(
+    (c) => c.agentId === 'acra-uzman-cumle' && c.auditStatus !== 'reddedildi',
+  );
+  if (lexContrib) {
+    const lexLines = lexContrib.findings
+      .filter((f) => f.startsWith('Sözcük Doğrulama') || f.startsWith('Öğrenilen Cümle Kalıbı'))
+      .slice(0, 4);
+    answerParts.push(lexLines.length > 0 ? lexLines.join('\n') : lexContrib.summary);
+  }
+  const highLogicContrib = board.specialistContributions.find(
+    (c) => c.agentId === 'acra-uzman-yuksek-mantik' && c.auditStatus !== 'reddedildi',
+  );
+  if (highLogicContrib && novelConclusions.length === 0) {
+    const highLines = highLogicContrib.findings.slice(0, 2);
+    if (highLines.length > 0) {
+      answerParts.push(highLines.join('\n'));
+    }
   }
   const winningHyp = hypotheses.find((h) => h.status === 'desteklendi');
   if (winningHyp && novelConclusions.every((n) => n.mode !== 'tumdengelim')) {

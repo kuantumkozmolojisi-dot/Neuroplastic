@@ -1,4 +1,4 @@
-import {FormEvent, useState} from 'react';
+import {FormEvent, KeyboardEvent, useEffect, useState} from 'react';
 import {
   Activity,
   AlertCircle,
@@ -43,37 +43,81 @@ interface AcraBasliderConsoleProps {
   onResetAcraMemory: () => void;
 }
 
-const CHALLENGE_EXAMPLES: Array<{label: string; prompt: string}> = [
+const QUICK_SCENARIOS: Array<{label: string; prompt: string}> = [
   {
-    label: 'Bilinmeyeni Öğren (Elma)',
+    label: 'Elma nedir?',
     prompt: 'Elma nedir?',
   },
   {
-    label: 'Tümdengelim (Kıyas)',
-    prompt: 'Tüm kuşlar tüylüdür. Penguen bir kuştur. O halde penguen nasıldır?',
+    label: 'Sözcük & Cümle',
+    prompt: '"sözcük" ve "kelime" aynı mı? Ayrıca "akıl" için cümle kur.',
   },
   {
-    label: 'Kural Zinciri (A→B→C)',
+    label: 'Yüksek Mantık',
     prompt:
-      'Sıcaklık artarsa buharlaşma artar. Buharlaşma artarsa nem yükselir. Nem yükselirse yağış olasılığı artar.',
+      'Tüm kuşlar tüylüdür. Penguen bir kuştur. O halde penguen nasıldır?',
   },
   {
-    label: 'Tersleme (Modus Tollens)',
-    prompt: 'Tüm balıklar solungaçla nefes alır. Balina solungaçla nefes almıyor.',
-  },
-  {
-    label: 'Seçenek & Sayısal Eşik',
+    label: 'Tersleme & Seçenek',
     prompt:
-      'Ya sunucu güncellenir veya yedek sistem devreye girer. Sunucu güncellenmiyor. Sıcaklık 108 derece.',
+      'Tüm balıklar solungaçla nefes alır. Balina solungaçla nefes almıyor.',
   },
   {
-    label: 'Kök Neden & Strateji',
+    label: 'Denklem & Orantı',
+    prompt:
+      '2x + 4 = 14 denkleminde x nedir? Ayrıca 3 sunucu 120 GB bellek kullanıyorsa 5 sunucu kaç GB kullanır?',
+  },
+  {
+    label: 'Kök Neden Analizi',
     prompt: 'Zemin ıslak, elektrik kesildi ve sunucu yavaşladı. Ne olmuş olabilir?',
   },
+];
+
+const SPECIALIST_CATALOG = [
   {
-    label: 'Orantı, Dil & Python',
-    prompt:
-      '3 sunucu 120 GB bellek kullanıyorsa 5 sunucu kaç GB kullanır? Ayrıca BFS ile en kısa yol bulan Python fonksiyonu yaz.',
+    id: 'acra-uzman-sentez',
+    name: 'Sentez & Doğrudan Cevap Uzmanı',
+    scope: 'Araştırma ve bellek olgularını konu ilgisine göre ayıklar, gürültüyü temizler ve net yanıt üretir.',
+  },
+  {
+    id: 'acra-uzman-yuksek-mantik',
+    name: 'Yüksek Mantık & Eşdeğerlik Uzmanı',
+    scope: 'Karşıt olumlu yasalar, zincirleme kural boşluğu teşhisi ve karşı-örnek tutarlılık denetimi.',
+  },
+  {
+    id: 'acra-uzman-cumle',
+    name: 'Sözcük Doğrulama & Cümle İnşa Uzmanı',
+    scope: 'Sözcüklerin biçim/kök/eş-zıt anlam özdeşliğini doğrular ve Türkçe cümle kurmayı öğrenir.',
+  },
+  {
+    id: 'acra-uzman-mantik',
+    name: 'Mantık & Tutarlılık Uzmanı',
+    scope: 'Tümel/tikel kıyas, kural zinciri, Modus Tollens terslemesi ve seçenek eleme.',
+  },
+  {
+    id: 'acra-uzman-anlam',
+    name: 'Derin Anlam & Kavram Uzmanı',
+    scope: 'Semantik bellek bağlam taraması, eş anlam bağları ve varlık-ilişki haritası.',
+  },
+  {
+    id: 'acra-uzman-matematik',
+    name: 'Nicel Mantık & Denklem Uzmanı',
+    scope: 'Sıfır-eval aritmetik, lineer denklem (ax+b=c), orantı, yüzde ve istatistik.',
+  },
+  {
+    id: 'acra-uzman-strateji',
+    name: 'Kök Neden & Strateji Uzmanı',
+    scope: 'Belirti analizi, 3 katmanlı tanı sırası ve risk önleme adımları.',
+  },
+  {
+    id: 'acra-uzman-dilbilgisi',
+    name: 'A–Z Türkçe Dil Bilgisi Uzmanı',
+    scope: 'Hece, ses olayları, fiilimsi/olumsuzluk/çatı, kök-ek, cümle ögeleri ve imla.',
+  },
+  {
+    id: 'acra-uzman-python',
+    name: '5’li Python Mühendislik Ekibi',
+    scope: 'BFS/Yığın/Asal sentez, statik AST incelemesi, güvenlik denetimi ve test üretimi.',
   },
 ];
 
@@ -85,54 +129,6 @@ const CATEGORY_LABEL: Record<KnowledgeCategory, string> = {
   sistem_strateji: 'Sistem & Risk',
   mantik_kural: 'Mantık & Kural',
 };
-
-const SPECIALIST_CATALOG = [
-  {
-    id: 'acra-uzman-mantik',
-    name: 'Mantık & Tutarlılık Uzmanı',
-    scope: 'Tümel/tikel kıyas, kural zinciri, Modus Tollens terslemesi ve seçenek eleme denetimi.',
-  },
-  {
-    id: 'acra-uzman-anlam',
-    name: 'Derin Anlam & Kavram Uzmanı',
-    scope: 'Kavram eşleştirme, örtük eş anlam bağları ve varlık-ilişki haritası.',
-  },
-  {
-    id: 'acra-uzman-matematik',
-    name: 'Nicel Mantık & Denklem Uzmanı',
-    scope: 'Sıfır-eval aritmetik, adlandırılmış değişkenler, orantı, yüzde ve istatistik.',
-  },
-  {
-    id: 'acra-uzman-strateji',
-    name: 'Kök Neden & Strateji Uzmanı',
-    scope: 'Belirti analizi, risk sıralaması ve öncelikli tanı eylem adımları.',
-  },
-  {
-    id: 'acra-uzman-dilbilgisi',
-    name: 'A–Z Türkçe Dil Bilgisi Uzmanı',
-    scope: 'Hece, ses olayları, fiilimsi/olumsuzluk/çatı, kök-ek, cümle ögeleri ve imla.',
-  },
-  {
-    id: 'acra-uzman-python',
-    name: '5’li Python Mühendislik Ekibi',
-    scope: 'BFS/Yığın/Asal sentez, statik AST incelemesi, SQL/döngü güvenlik denetimi ve test üretimi.',
-  },
-];
-
-const CHECKLIST_ITEMS = [
-  {no: '01', name: 'Bilişsel Çekirdek', desc: 'Özerk çıkarım, karar ve orkestrasyon merkezi'},
-  {no: '02', name: 'Algılama Motoru', desc: 'Önerme, kural, seçenek, eşik ve olumsuzluk ayrıştırma'},
-  {no: '03', name: 'Akıl Yürütme Motoru', desc: 'Tümdengelim, Tersleme, Seçenek Eleme, Tümevarım, Abdüksiyon'},
-  {no: '04', name: 'Hipotez Motoru', desc: 'Çoklu rakip açıklama üretimi ve kanıtla eleme'},
-  {no: '05', name: 'Dinamik Planlayıcı', desc: 'Yeniden planlama + sonsuz döngü koruması'},
-  {no: '06', name: 'Ortak Çalışma Alanı', desc: 'Blackboard + tipli Event Bus iletişimi'},
-  {no: '07', name: '6 Uzman Ajan', desc: 'Mantık, Anlam, Matematik, Strateji, Dil Bilgisi, Python'},
-  {no: '08', name: 'Bağımsız Denetçi', desc: 'Kanıt izi kontrolü ve çelişkili iddiayı engelleme'},
-  {no: '09', name: 'Dört Katmanlı Bellek', desc: 'Çalışma, episodik, semantik ve prosedürel kalıcı bellek'},
-  {no: '10', name: 'Metabiliş', desc: 'Kalibrasyon, kör nokta ve varsayım öz-eleştirisi'},
-  {no: '11', name: 'Öğrenme Mekanizması', desc: 'Yalnızca doğrulanmış veri & strateji ağırlığı güncelleme'},
-  {no: '12', name: 'Vitest & Entegrasyon', desc: 'Otonom çıkarım, çelişki, döngü ve uzman testleri'},
-];
 
 const SUBMODE_TR: Record<string, string> = {
   kategorik_kiyas: 'Kategorik Kıyas',
@@ -162,6 +158,7 @@ export function AcraBasliderConsole({
   >('reasoning');
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
   const [showAgentPicker, setShowAgentPicker] = useState(false);
+  const [showPipelineDetail, setShowPipelineDetail] = useState(false);
   const [pickedAgentIds, setPickedAgentIds] = useState<string[]>([]);
   const [expandedAgentId, setExpandedAgentId] = useState<string | null>(null);
   const [copiedAnswer, setCopiedAnswer] = useState(false);
@@ -179,27 +176,55 @@ export function AcraBasliderConsole({
     knowledgeTraces[0] ||
     null;
 
+  // Auto-open the top prioritized specialist finding for quick readability
+  useEffect(() => {
+    if (!activeSession || activeSession.specialistContributions.length === 0) {
+      setExpandedAgentId(null);
+      return;
+    }
+    const preferred =
+      activeSession.specialistContributions.find((c) => c.agentId === 'acra-uzman-sentez') ||
+      activeSession.specialistContributions.find((c) => c.agentId === 'acra-uzman-cumle') ||
+      activeSession.specialistContributions.find((c) => c.agentId === 'acra-uzman-yuksek-mantik') ||
+      activeSession.specialistContributions[0];
+    setExpandedAgentId(preferred?.agentId || null);
+  }, [activeSession?.sessionId]);
+
+  const executePrompt = async (promptText: string, forceResearch = false) => {
+    const cleaned = promptText.trim();
+    if (!cleaned || running) return;
+    setSelectedSessionId(null);
+    setActiveSubTab('reasoning');
+    await onRunAutonomousAcra(cleaned, {
+      selectedAgentIds: pickedAgentIds.length > 0 ? pickedAgentIds : undefined,
+      forceResearch,
+    });
+  };
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     const cleaned = input.trim();
     if (!cleaned || running) return;
-    setSelectedSessionId(null);
     setInput('');
-    await onRunAutonomousAcra(cleaned, {
-      selectedAgentIds: pickedAgentIds.length > 0 ? pickedAgentIds : undefined,
-      forceResearch: false,
-    });
+    await executePrompt(cleaned, false);
   };
 
   const handleForceResearch = async () => {
     const cleaned = input.trim();
     if (!cleaned || running) return;
-    setSelectedSessionId(null);
     setInput('');
-    await onRunAutonomousAcra(cleaned, {
-      selectedAgentIds: pickedAgentIds.length > 0 ? pickedAgentIds : undefined,
-      forceResearch: true,
-    });
+    await executePrompt(cleaned, true);
+  };
+
+  const handleTextareaKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      if (input.trim() && !running) {
+        const cleaned = input.trim();
+        setInput('');
+        void executePrompt(cleaned, false);
+      }
+    }
   };
 
   const handleTeachRule = (e: FormEvent) => {
@@ -226,26 +251,25 @@ export function AcraBasliderConsole({
 
   return (
     <div className="space-y-6">
-      {/* Unified Command Deck (Single-Elevation, Zero Nested Card Clutter) */}
+      {/* Unified Single-Elevation Command Workspace */}
       <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#10151E] overflow-hidden">
-        {/* Top Row: Identity + Clean Segmented Switch */}
         <div className="px-5 py-4 md:px-6 flex flex-wrap items-center justify-between gap-4 border-b border-slate-200/80 dark:border-slate-800/80">
           <div>
             <h1 className="font-display text-xl md:text-2xl font-semibold text-slate-900 dark:text-white tracking-tight">
               Başlider Bilişsel Çekirdek
             </h1>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Harici API olmadan kıyas, tersleme, kural zinciri, hipotez ve 6 uzman ajanla bağımsız akıl yürütür.
+              Bilmediğini dürüstçe söyler, webden araştırır, Depo + Çift Doğrulama ile 9 uzman birime dağıtır.
             </p>
           </div>
 
           <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-[#0B0F17] border border-slate-200/80 dark:border-slate-800 overflow-x-auto">
             {[
-              {id: 'reasoning' as const, label: 'Analiz & Kanıt', icon: Brain},
+              {id: 'reasoning' as const, label: 'Yanıt & Kanıt', icon: Brain},
               {id: 'depot' as const, label: 'Depo & Doğrulama', icon: PackageCheck},
               {id: 'blackboard' as const, label: 'Ortak Alan', icon: Activity},
-              {id: 'memory' as const, label: '4 Katmanlı Bellek', icon: Database},
-              {id: 'scope' as const, label: 'Uzman Kapsamı', icon: Layers},
+              {id: 'memory' as const, label: 'Bellek', icon: Database},
+              {id: 'scope' as const, label: 'Uzmanlar (9)', icon: Layers},
             ].map((t) => {
               const Icon = t.icon;
               const active = activeSubTab === t.id;
@@ -268,14 +292,15 @@ export function AcraBasliderConsole({
           </div>
         </div>
 
-        {/* Prompt & Controls Area */}
+        {/* Input Form + 1-Click Scenario Bar */}
         <form onSubmit={(e) => void handleSubmit(e)} className="p-5 md:px-6 space-y-3">
           <div className="flex flex-col md:flex-row gap-3">
             <textarea
               rows={2}
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder='Soru sorun veya kural girin (ör. "Elma nedir?" veya "Sıcaklık artarsa nem yükselir...")'
+              onKeyDown={handleTextareaKeyDown}
+              placeholder='Soru sorun, sözcük karşılaştırın veya mantık kurun (Enter ile hemen gönderir — ör. "Elma nedir?")'
               className="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0B0F17] px-3.5 py-2.5 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-[#E8A849]"
             />
             <div className="flex flex-wrap md:flex-col gap-2 shrink-0">
@@ -289,14 +314,14 @@ export function AcraBasliderConsole({
                 ) : (
                   <Play className="w-4 h-4" />
                 )}
-                <span>{running ? 'Araştırılıyor...' : 'Akıl Yürüt'}</span>
+                <span>{running ? 'Araştırılıyor...' : 'Sor & Akıl Yürüt'}</span>
               </button>
               <div className="flex gap-1.5">
                 <button
                   type="button"
                   disabled={!input.trim() || running}
                   onClick={() => void handleForceResearch()}
-                  title="Doğrudan web araştırması yap, Depo Ajanı ile uzmanlara ayır ve doğrulat"
+                  title="Doğrudan web araştırması yap, Depo Ajanı ile ayır ve doğrulat"
                   className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:border-[#38BDF8] disabled:opacity-40 inline-flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap transition-colors"
                 >
                   <Search className="w-3 h-3 text-[#38BDF8]" />
@@ -345,20 +370,22 @@ export function AcraBasliderConsole({
                   onClick={() => setPickedAgentIds([])}
                   className="text-[11px] text-[#D9822B] dark:text-[#E8A849] hover:underline ml-1 cursor-pointer"
                 >
-                  Tümünü Otomatik Yap
+                  Otomatik Yap
                 </button>
               )}
             </div>
           )}
 
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-slate-500 dark:text-slate-400">
-            <span>Örnek senaryolar:</span>
-            {CHALLENGE_EXAMPLES.map((ex) => (
+          {/* 1-Click Direct Execution Buttons */}
+          <div className="flex flex-wrap items-center gap-2 text-xs">
+            <span className="text-slate-500 dark:text-slate-400">Hızlı Dene:</span>
+            {QUICK_SCENARIOS.map((ex) => (
               <button
                 key={ex.label}
                 type="button"
-                onClick={() => setInput(ex.prompt)}
-                className="text-slate-700 dark:text-slate-300 hover:text-[#D9822B] dark:hover:text-[#E8A849] hover:underline underline-offset-4 cursor-pointer whitespace-nowrap"
+                disabled={running}
+                onClick={() => void executePrompt(ex.prompt, false)}
+                className="px-2.5 py-1 rounded-md border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:border-[#E8A849] hover:text-[#D9822B] dark:hover:text-[#E8A849] disabled:opacity-40 cursor-pointer whitespace-nowrap transition-colors"
               >
                 {ex.label}
               </button>
@@ -366,7 +393,7 @@ export function AcraBasliderConsole({
           </div>
         </form>
 
-        {/* Bottom 4-Layer Telemetry Strip (Unboxed Tabular Hairline Strip) */}
+        {/* Clean 4-Layer Telemetry Strip */}
         <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-slate-200/80 dark:divide-slate-800/80 border-t border-slate-200/80 dark:border-slate-800/80 bg-slate-50/60 dark:bg-[#0B0F17] text-xs">
           <div className="px-5 py-3">
             <div className="text-slate-500 dark:text-slate-400">Çalışma Belleği</div>
@@ -398,16 +425,15 @@ export function AcraBasliderConsole({
       {activeSubTab === 'reasoning' && (
         activeSession ? (
           <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
-            {/* Primary 8-Column Grounded Result & Proof Panel (Flat Hairline Divisions) */}
+            {/* Primary 8-Column Direct Answer + Collapsible Trace & Proof */}
             <section className="xl:col-span-8 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#10151E] overflow-hidden">
               <div className="p-5 md:p-6 flex flex-wrap items-start justify-between gap-4 border-b border-slate-200/80 dark:border-slate-800/80">
                 <div className="space-y-1 max-w-2xl">
                   <div className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                    {activeSession.plan.cyclesRun} döngü · {activeSession.plan.replanCount} revizyon ·{' '}
-                    {activeSession.durationMs} ms ·{' '}
+                    {activeSession.plan.cyclesRun} döngü · {activeSession.durationMs} ms ·{' '}
                     {activeTrace?.triggeredResearch
                       ? `Otonom Web + Depo (${activeTrace.sourcesFound.length} kaynak)`
-                      : 'Sıfır Dış API (Semantik Bellek)'}
+                      : 'Yerel & Semantik Bellek'}
                   </div>
                   <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
                     {activeSession.input}
@@ -437,100 +463,112 @@ export function AcraBasliderConsole({
                 </div>
               </div>
 
-              {/* Honest Ignorance + Autonomous Research -> Depo -> Verifier -> Specialist Trace */}
+              {/* Direct Synthesized Answer First (Zero Buried Text) */}
+              <div className="p-5 md:p-6 bg-slate-50/70 dark:bg-[#0D121A] border-b border-slate-200/80 dark:border-slate-800/80 text-sm leading-relaxed text-slate-900 dark:text-slate-100 whitespace-pre-line">
+                {activeSession.finalAnswer}
+              </div>
+
+              {/* Compact Collapsible Autonomous Gap & 5-Step Pipeline Summary */}
               {activeTrace &&
                 activeTrace.finalSession.sessionId === activeSession.sessionId &&
                 (activeTrace.ignoranceReport || activeTrace.triggeredResearch) && (
                   <div className="border-b border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-[#10151E]">
-                    {activeTrace.ignoranceReport && (
-                      <div className="px-5 py-4 md:px-6 border-b border-slate-200/70 dark:border-slate-800/70 space-y-1.5 text-xs">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="inline-flex items-center gap-2 font-semibold text-amber-600 dark:text-amber-400">
-                            <AlertCircle className="w-4 h-4 shrink-0" />
-                            <span>{activeTrace.ignoranceReport.honestStatement}</span>
-                          </span>
-                          <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                            Hedef Birim: {activeTrace.ignoranceReport.missingForAgentName}
-                          </span>
-                        </div>
-                        <ul className="space-y-0.5 text-slate-600 dark:text-slate-300 pl-6">
-                          {activeTrace.ignoranceReport.whyUnknown.map((why, idx) => (
-                            <li key={idx}>• {why}</li>
-                          ))}
-                        </ul>
+                    <div className="px-5 py-3 md:px-6 flex flex-wrap items-center justify-between gap-3 text-xs">
+                      <div className="flex flex-wrap items-center gap-2 min-w-0">
+                        <AlertCircle className="w-4 h-4 text-amber-500 shrink-0" />
+                        <span className="font-medium text-slate-800 dark:text-slate-200 truncate">
+                          {activeTrace.ignoranceReport
+                            ? activeTrace.ignoranceReport.honestStatement
+                            : `${activeTrace.sourcesFound.length} kaynak araştırılıp Depo ile dağıtıldı`}
+                        </span>
                       </div>
-                    )}
-
-                    {activeTrace.pipelineSteps.length > 0 && (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 divide-y sm:divide-y-0 sm:divide-x divide-slate-200/70 dark:divide-slate-800/70 text-xs">
-                        {activeTrace.pipelineSteps.map((ps) => (
-                          <div key={ps.step} className="px-4 py-3 space-y-1">
-                            <div className="flex items-center justify-between gap-1 font-mono text-[11px] text-slate-500 dark:text-slate-400">
-                              <span>Adım {ps.step}</span>
-                              <span
-                                className={
-                                  ps.status === 'tamamlandi'
-                                    ? 'text-emerald-600 dark:text-emerald-400'
-                                    : ps.status === 'uyari'
-                                      ? 'text-amber-600 dark:text-amber-400'
-                                      : 'text-rose-500'
-                                }
-                              >
-                                {ps.actor}
-                              </span>
-                            </div>
-                            <div className="font-semibold text-slate-900 dark:text-white leading-snug">
-                              {ps.title}
-                            </div>
-                            <div className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
-                              {ps.detail}
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-
-                    {activeTrace.sourcesFound.length > 0 && (
-                      <div className="px-5 py-2.5 md:px-6 border-t border-slate-200/70 dark:border-slate-800/70 flex flex-wrap items-center justify-between gap-3 text-[11px] text-slate-500 dark:text-slate-400">
-                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-                          <span className="font-medium text-slate-700 dark:text-slate-300">
-                            Doğrulanan Kaynaklar:
-                          </span>
-                          {activeTrace.sourcesFound.map((src, i) => (
-                            <a
-                              key={i}
-                              href={src.url}
-                              target="_blank"
-                              rel="noreferrer"
-                              className="inline-flex items-center gap-1 text-[#0284C7] dark:text-[#7DD3FC] hover:underline"
-                            >
-                              <span>
-                                {src.title} ({src.adapter} · {src.credibilityScore}/100)
-                              </span>
-                              <ExternalLink className="w-3 h-3 shrink-0" />
-                            </a>
-                          ))}
-                        </div>
+                      <div className="flex items-center gap-3 shrink-0">
                         {activeTrace.depotManifest && (
                           <button
                             type="button"
                             onClick={() => setActiveSubTab('depot')}
-                            className="font-medium text-[#D9822B] dark:text-[#E8A849] hover:underline cursor-pointer shrink-0"
+                            className="font-medium text-[#0284C7] dark:text-[#7DD3FC] hover:underline cursor-pointer"
                           >
-                            Depo Dağıtımını İncele ({activeTrace.depotManifest.deliveredCount} teslim)
+                            Depo Defteri ({activeTrace.depotManifest.deliveredCount} teslim)
                           </button>
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => setShowPipelineDetail((v) => !v)}
+                          className="inline-flex items-center gap-1 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                        >
+                          <span>{showPipelineDetail ? 'Adımları Gizle' : '5 Adımlı Süreç'}</span>
+                          {showPipelineDetail ? (
+                            <ChevronUp className="w-3.5 h-3.5" />
+                          ) : (
+                            <ChevronDown className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+
+                    {showPipelineDetail && (
+                      <div className="border-t border-slate-200/70 dark:border-slate-800/70">
+                        {activeTrace.ignoranceReport && (
+                          <ul className="px-5 py-3 md:px-6 border-b border-slate-200/70 dark:border-slate-800/70 space-y-1 text-xs text-slate-600 dark:text-slate-300">
+                            {activeTrace.ignoranceReport.whyUnknown.map((why, idx) => (
+                              <li key={idx}>• {why}</li>
+                            ))}
+                          </ul>
+                        )}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 divide-y sm:divide-y-0 sm:divide-x divide-slate-200/70 dark:divide-slate-800/70 text-xs">
+                          {activeTrace.pipelineSteps.map((ps) => (
+                            <div key={ps.step} className="px-4 py-3 space-y-1">
+                              <div className="flex items-center justify-between gap-1 font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                                <span>Adım {ps.step}</span>
+                                <span
+                                  className={
+                                    ps.status === 'tamamlandi'
+                                      ? 'text-emerald-600 dark:text-emerald-400'
+                                      : ps.status === 'uyari'
+                                        ? 'text-amber-600 dark:text-amber-400'
+                                        : 'text-rose-500'
+                                  }
+                                >
+                                  {ps.actor}
+                                </span>
+                              </div>
+                              <div className="font-semibold text-slate-900 dark:text-white leading-snug">
+                                {ps.title}
+                              </div>
+                              <div className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
+                                {ps.detail}
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                        {activeTrace.sourcesFound.length > 0 && (
+                          <div className="px-5 py-2.5 md:px-6 border-t border-slate-200/70 dark:border-slate-800/70 flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-slate-500 dark:text-slate-400">
+                            <span className="font-medium text-slate-700 dark:text-slate-300">
+                              Kaynaklar:
+                            </span>
+                            {activeTrace.sourcesFound.map((src, i) => (
+                              <a
+                                key={i}
+                                href={src.url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1 text-[#0284C7] dark:text-[#7DD3FC] hover:underline"
+                              >
+                                <span>
+                                  {src.title} ({src.adapter} · {src.credibilityScore}/100)
+                                </span>
+                                <ExternalLink className="w-3 h-3 shrink-0" />
+                              </a>
+                            ))}
+                          </div>
                         )}
                       </div>
                     )}
                   </div>
                 )}
 
-              {/* Grounded Final Synthesis */}
-              <div className="p-5 md:p-6 bg-slate-50/60 dark:bg-[#0D121A] border-b border-slate-200/80 dark:border-slate-800/80 text-sm leading-relaxed text-slate-800 dark:text-slate-200 whitespace-pre-line">
-                {activeSession.finalAnswer}
-              </div>
-
-              {/* Derived Inferences & Proof Chain (Hairline Divided List, No Nested Boxes) */}
+              {/* Derived Inferences & Proof Chain */}
               {activeSession.inferences.length > 0 && (
                 <div className="border-b border-slate-200/80 dark:border-slate-800/80">
                   <div className="px-5 py-3 md:px-6 flex items-center justify-between text-xs font-semibold text-slate-900 dark:text-white bg-white dark:bg-[#10151E]">
@@ -577,7 +615,7 @@ export function AcraBasliderConsole({
                 </div>
               )}
 
-              {/* Hypotheses Strip (When Applicable) */}
+              {/* Hypotheses Strip */}
               {activeSession.hypotheses.length > 0 && (
                 <div className="border-b border-slate-200/80 dark:border-slate-800/80">
                   <div className="px-5 py-3 md:px-6 text-xs font-semibold text-slate-900 dark:text-white">
@@ -646,14 +684,14 @@ export function AcraBasliderConsole({
               </div>
             </section>
 
-            {/* Right 4-Column Specialist Breakdown & Clickable Session History */}
+            {/* Right 4-Column Specialist Breakdown (Primary Expert Auto-Expanded) & Session History */}
             <aside className="xl:col-span-4 space-y-6">
               <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#10151E] overflow-hidden">
                 <div className="px-5 py-3.5 border-b border-slate-200/80 dark:border-slate-800/80 flex items-center justify-between">
                   <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
                     Katkı Veren Uzmanlar ({activeSession.specialistContributions.length})
                   </h3>
-                  <span className="text-[11px] text-slate-500 dark:text-slate-400">Detay için tıkla</span>
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400">Detay için aç/kapat</span>
                 </div>
                 <div className="divide-y divide-slate-200/80 dark:divide-slate-800/80 text-xs">
                   {activeSession.specialistContributions.map((sp) => {
@@ -730,8 +768,13 @@ export function AcraBasliderConsole({
             </aside>
           </div>
         ) : (
-          <section className="rounded-xl border border-dashed border-slate-300 dark:border-slate-800 p-8 text-center text-xs text-slate-500 dark:text-slate-400">
-            Yukarıdan bir problem girin veya hazır senaryolardan birini seçin; Başlider bağımsız çıkarımını, kanıt yolunu ve denetçi onayını göstersin.
+          <section className="rounded-xl border border-dashed border-slate-300 dark:border-slate-800 p-8 text-center text-xs text-slate-500 dark:text-slate-400 space-y-2">
+            <p className="text-slate-700 dark:text-slate-200 font-medium">
+              Başlamak için yukarıdan bir soru yazın veya &ldquo;Hızlı Dene&rdquo; düğmelerinden birine tıklayın.
+            </p>
+            <p>
+              Örneğin <strong>&ldquo;Elma nedir?&rdquo;</strong> yazdığınızda Başlider önce bilmediğini söyler, gerçek webden araştırır, Depo &amp; Doğrulama ile ayırır ve net yanıtı sunar.
+            </p>
           </section>
         )
       )}
@@ -746,7 +789,7 @@ export function AcraBasliderConsole({
                     Depo Ajanı Dağıtımı & Çift Doğrulama Teslimat Defteri
                   </h2>
                   <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                    {activeTrace.depotManifest.depotAgentName} her cümleyi konusuna göre uzman birime ayırır;{' '}
+                    {activeTrace.depotManifest.depotAgentName} her bilgiyi yetkili birime ayırır;{' '}
                     {activeTrace.depotManifest.verifierAgentName} doğruluğu ve hedef ajanı onaylar.
                   </p>
                 </div>
@@ -853,14 +896,18 @@ export function AcraBasliderConsole({
               </div>
             </>
           ) : (
-            <div className="p-8 text-center text-xs text-slate-500 dark:text-slate-400 space-y-2">
+            <div className="p-8 text-center text-xs text-slate-500 dark:text-slate-400 space-y-3">
               <p>
-                Henüz bir web araştırması veya Depo dağıtımı çalışmadı. Üstten{' '}
-                <strong className="text-slate-700 dark:text-slate-200">&ldquo;Elma nedir?&rdquo;</strong>{' '}
-                yazın ya da herhangi bir konuyu{' '}
-                <strong className="text-slate-700 dark:text-slate-200">&ldquo;Araştır &amp; Dağıt&rdquo;</strong>{' '}
-                ile gönderin.
+                Henüz bir araştırma veya Depo dağıtımı çalışmadı. Tek tıkla örnek araştırmayı başlatabilirsiniz:
               </p>
+              <button
+                type="button"
+                disabled={running}
+                onClick={() => void executePrompt('Elma nedir?', false)}
+                className="px-4 py-2 rounded-lg bg-[#E8A849] text-[#090C11] text-xs font-semibold hover:bg-[#F0B65E] disabled:opacity-40 cursor-pointer"
+              >
+                Elma nedir? — Otonom Araştır & Dağıt
+              </button>
             </div>
           )}
         </section>
@@ -1022,38 +1069,22 @@ export function AcraBasliderConsole({
 
       {activeSubTab === 'scope' && (
         <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#10151E] overflow-hidden">
-          <div className="p-5 md:p-6 border-b border-slate-200/80 dark:border-slate-800/80">
-            <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
-              6 Uzman Ajan Kapsamı (Tamamı Sıfır Dış API & Bağımsız Denetçi Bağlı)
-            </h2>
-            <div className="mt-4 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-4 text-xs">
+          <div className="p-5 md:p-6">
+            <div className="flex items-center justify-between mb-4">
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
+                9 Uzman Ajan + Depo & Çift Doğrulama Mimari Kapsamı
+              </h2>
+              <span className="font-mono text-xs text-emerald-600 dark:text-emerald-400 tabular-nums">
+                Tümü Aktif
+              </span>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-4 text-xs">
               {SPECIALIST_CATALOG.map((sp) => (
-                <div key={sp.id} className="space-y-1">
-                  <div className="font-semibold text-slate-900 dark:text-white">{sp.name}</div>
-                  <div className="text-slate-500 dark:text-slate-400 leading-relaxed">{sp.scope}</div>
-                </div>
-              ))}
-            </div>
-          </div>
-
-          <div className="p-5 md:p-6 space-y-3">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-semibold text-slate-900 dark:text-white">
-                BAŞLİDER ACRA 1.0 Mimari Modüller
-              </span>
-              <span className="font-mono text-emerald-600 dark:text-emerald-400 tabular-nums">
-                12 / 12 Aktif
-              </span>
-            </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-3 text-xs">
-              {CHECKLIST_ITEMS.map((item) => (
-                <div key={item.no} className="flex items-start gap-2">
+                <div key={sp.id} className="flex items-start gap-2">
                   <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0 mt-0.5" />
-                  <div>
-                    <span className="font-semibold text-slate-900 dark:text-white">
-                      {item.no}. {item.name}:{' '}
-                    </span>
-                    <span className="text-slate-500 dark:text-slate-400">{item.desc}</span>
+                  <div className="space-y-0.5">
+                    <div className="font-semibold text-slate-900 dark:text-white">{sp.name}</div>
+                    <div className="text-slate-500 dark:text-slate-400 leading-relaxed">{sp.scope}</div>
                   </div>
                 </div>
               ))}

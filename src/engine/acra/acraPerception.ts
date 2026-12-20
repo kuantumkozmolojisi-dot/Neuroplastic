@@ -37,10 +37,15 @@ export function normalizeEntityKey(raw: string): string {
 }
 
 export function normalizePredicateKey(raw: string): string {
-  return foldTurkish(cleanClause(raw))
+  const cleaned = foldTurkish(cleanClause(raw))
     .replace(/\b(ise|olur|olabilir|oluyor|gerceklesir|demektir|anlamina gelir)\b/g, '')
     .replace(/\s+/g, ' ')
     .trim();
+  const tokens = cleaned.split(' ').filter(Boolean);
+  if (tokens.length === 1 && tokens[0].length >= 6) {
+    tokens[0] = tokens[0].replace(/(dir|tir|dur|tur)$/i, '');
+  }
+  return tokens.join(' ').trim();
 }
 
 /**
@@ -211,19 +216,15 @@ export function perceiveInput(rawInput: string): AcraPerceptionResult {
       }
     }
 
-    // Pattern C: Conditional rule -> "Eğer A ise B" / "A olursa/artarsa/düşerse/... B"
+    // Pattern C: Conditional rule -> "Eğer A ise B" / "A olursa/artarsa/yoğunlaşırsa/... B"
     const condMatch =
       sentence.match(/^(?:eğer|eger)\s+(.+?)\s+ise[,:\s]+(.+)$/i) ||
-      sentence.match(/^(.+?)\s+(?:olursa|artarsa|düşerse|duserse|biterse|koparsa|yağarsa|yagarsa|çıkarsa|cikarsa|dolmazsa|olmazsa|bozulursa|aşarsa|asarsa|yükselirse|yukselirse)[,:\s]+(.+)$/i) ||
-      sentence.match(/^(.+?)\s+ise[,:\s]+(.+)$/i);
+      sentence.match(/^(.+?)\s+ise[,:\s]+(.+)$/i) ||
+      sentence.match(/^(.+?\b[a-zA-ZçğıöşüÇĞİÖŞÜ]{2,}(?:arsa|erse|ırsa|irsa|ursa|ürse|mazsa|mezse))[,:\s]+(.+)$/i);
     if (condMatch) {
-      const rawAnte = sentence.includes('ise')
+      const rawAnte = /\bise[,:\s]+/i.test(sentence)
         ? cleanClause(condMatch[1])
-        : cleanClause(
-            sentence
-              .split(/[,:]|\s+(?=(?:tarım|gıda|elektrik|zemin|telefon|sonuç|verim|fiyat|sistem|su|hava|nem|servis|o halde))/i)[0]
-              .replace(/(?:rsa|rse)$/i, 'r'),
-          );
+        : cleanClause(condMatch[1].replace(/(?:sa|se)$/i, ''));
       const rawCons = cleanClause(condMatch[2]);
       const anteNeg = parseNegatedPredicate(rawAnte);
       const consNeg = parseNegatedPredicate(rawCons);

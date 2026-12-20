@@ -1,4 +1,5 @@
 import {SourceKind, WebSourceRecord} from './types';
+import {foldTurkish, tokenizeRaw} from './turkishNlp';
 import {isSafeExternalUrl, sanitizeExternalText} from './securityManager';
 
 /**
@@ -233,36 +234,79 @@ export async function searchCrossref(query: string, limit = 2): Promise<WebSourc
 /**
  * REAL Zero-Key Encyclopedia Adapter: Wikipedia Search + REST Summary (TR or EN)
  */
+function cleanWikiProse(text: string): string {
+  return text
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/={2,}\s*[^=\n]+\s*={2,}/g, ' ')
+    .replace(/\[\d+\]|\[kaynak belirtilmeli\]|\[citation needed\]/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 export async function searchWikipedia(
   query: string,
   lang: 'tr' | 'en' = 'tr',
   limit = 2,
 ): Promise<WebSourceRecord[]> {
   const host = lang === 'tr' ? 'tr.wikipedia.org' : 'en.wikipedia.org';
-  const searchUrl = `https://${host}/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}&format=json&origin=*&srlimit=${limit}`;
+  const fetchLimit = Math.max(limit * 2, 4);
+  const searchUrl = `https://${host}/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}&format=json&origin=*&srlimit=${fetchLimit}`;
   const res = await fetchWithTimeout(searchUrl, 8000);
   if (!res.ok) throw new Error(`Wikipedia (${lang}) HTTP ${res.status}`);
   const data = (await res.json()) as {
     query?: {search?: Array<{title: string; snippet: string; timestamp?: string}>};
   };
   const now = Date.now();
+  const qFold = foldTurkish(query.trim());
+  const rawHits = data.query?.search || [];
+
+  // Filter out disambiguation pages when real encyclopedia entries exist, and sort exact title match first
+  const nonDisambig = rawHits.filter(
+    (h) => !/(anlam ayrimi|disambiguation)/i.test(foldTurkish(h.title)),
+  );
+  const candidateHits = (nonDisambig.length > 0 ? nonDisambig : rawHits)
+    .slice()
+    .sort((a, b) => {
+      const ta = foldTurkish(a.title);
+      const tb = foldTurkish(b.title);
+      const sa =
+        ta === qFold
+          ? 100
+          : ta.startsWith(`${qFold} (`) || ta.startsWith(`${qFold} `)
+            ? 75
+            : ta.includes(qFold)
+              ? 40
+              : 0;
+      const sb =
+        tb === qFold
+          ? 100
+          : tb.startsWith(`${qFold} (`) || tb.startsWith(`${qFold} `)
+            ? 75
+            : tb.includes(qFold)
+              ? 40
+              : 0;
+      return sb - sa;
+    })
+    .slice(0, limit);
+
   const out: WebSourceRecord[] = [];
-  for (const hit of data.query?.search || []) {
-    let excerptText = hit.snippet;
+  for (const hit of candidateHits) {
+    let excerptText = cleanWikiProse(hit.snippet);
     let pageUrl = `https://${host}/wiki/${encodeURIComponent(hit.title.replace(/\s+/g, '_'))}`;
     let pubYear: number | undefined = hit.timestamp ? Number(hit.timestamp.slice(0, 4)) : undefined;
 
     try {
-      // Request richer body extract (up to ~1400 chars) rather than only a 1-sentence intro
-      const richUrl = `https://${host}/w/api.php?action=query&prop=extracts|info&inprop=url&explaintext=1&exchars=1400&titles=${encodeURIComponent(hit.title)}&format=json&origin=*`;
+      // Request richer body extract (up to ~1600 chars) rather than only a 1-sentence intro
+      const richUrl = `https://${host}/w/api.php?action=query&prop=extracts|info&inprop=url&explaintext=1&exchars=1600&titles=${encodeURIComponent(hit.title)}&format=json&origin=*`;
       const richRes = await fetchWithTimeout(richUrl, 7000);
       if (richRes.ok) {
         const richData = (await richRes.json()) as {
           query?: {pages?: Record<string, {extract?: string; fullurl?: string}>};
         };
         const pages = Object.values(richData.query?.pages || {});
-        if (pages[0]?.extract && pages[0].extract.length > excerptText.length) {
-          excerptText = pages[0].extract;
+        const cleanedExtract = pages[0]?.extract ? cleanWikiProse(pages[0].extract) : '';
+        if (cleanedExtract.length > excerptText.length) {
+          excerptText = cleanedExtract;
         }
         if (pages[0]?.fullurl && isSafeExternalUrl(pages[0].fullurl)) {
           pageUrl = pages[0].fullurl;
@@ -278,7 +322,7 @@ export async function searchWikipedia(
             timestamp?: string;
             content_urls?: {desktop?: {page?: string}};
           };
-          if (sumData.extract) excerptText = sumData.extract;
+          if (sumData.extract) excerptText = cleanWikiProse(sumData.extract);
           if (sumData.content_urls?.desktop?.page && isSafeExternalUrl(sumData.content_urls.desktop.page)) {
             pageUrl = sumData.content_urls.desktop.page;
           }
@@ -303,7 +347,7 @@ export async function searchWikipedia(
       url: pageUrl,
       venue: lang === 'tr' ? 'Vikipedi (Türkçe)' : 'Wikipedia (English)',
       publishedYear: pubYear,
-      excerpt: clean.slice(0, 1200),
+      excerpt: clean.slice(0, 1400),
       depth: clean.length >= 300 ? 'genis_metin' : 'baslik_ozet',
       credibilityScore: cred.score,
       credibilityNote: cred.note,
@@ -371,6 +415,48 @@ export async function searchArxiv(query: string, limit = 2): Promise<WebSourceRe
 
 export type WebAdapterId = 'wikipedia_tr' | 'wikipedia_en' | 'openalex' | 'crossref' | 'arxiv';
 
+function computeTopicRelevance(query: string, source: WebSourceRecord): number {
+  const qFold = foldTurkish(query.trim());
+  const qTokens = tokenizeRaw(query)
+    .map((t) => foldTurkish(t))
+    .filter((t) => t.length >= 2);
+  if (qTokens.length === 0) return 50;
+
+  const titleFold = foldTurkish(source.title);
+  const excerptFold = foldTurkish(source.excerpt);
+  let score = 0;
+
+  if (titleFold === qFold) score += 60;
+  else if (titleFold.startsWith(`${qFold} `)) score += 45;
+  else if (qTokens.every((t) => titleFold.includes(t))) score += 32;
+  else {
+    const titleMatches = qTokens.filter((t) => titleFold.includes(t)).length;
+    score += Math.round((titleMatches / qTokens.length) * 24);
+  }
+
+  // Detect uppercase acronym collision (e.g., querying Turkish "Elma" vs paper titled "ELMA: ...")
+  const trimmedQ = query.trim();
+  if (trimmedQ.length >= 2 && trimmedQ.length <= 10 && !/^[A-ZÇĞİÖŞÜ0-9]+$/.test(trimmedQ)) {
+    const rawUpperHit = new RegExp(`\\b${trimmedQ.toUpperCase()}\\b`).test(source.title);
+    if (rawUpperHit && source.adapter !== 'wikipedia_tr') {
+      score -= 32;
+    }
+  }
+
+  const excerptMatches = qTokens.filter((t) => excerptFold.includes(t)).length;
+  score += Math.round((excerptMatches / qTokens.length) * 22);
+
+  // Boost native Turkish encyclopedia matches when the query contains Turkish prose
+  if (source.adapter === 'wikipedia_tr') score += 22;
+
+  // Shallow bibliographic stub without an informative body extract loses relevance
+  if (source.depth === 'baslik_ozet' && source.excerpt.length < 140) {
+    score -= 12;
+  }
+
+  return Math.max(0, Math.min(100, score));
+}
+
 export async function runMultiSourceWebSearch(
   query: string,
   adapters: WebAdapterId[] = ['wikipedia_tr', 'openalex', 'crossref', 'wikipedia_en'],
@@ -395,6 +481,21 @@ export async function runMultiSourceWebSearch(
       if (!dedup.has(s.url)) dedup.set(s.url, s);
     }
   }
-  const sources = Array.from(dedup.values()).sort((a, b) => b.credibilityScore - a.credibilityScore);
+
+  const scored = Array.from(dedup.values()).map((s) => {
+    const relevance = computeTopicRelevance(query, s);
+    const combined = relevance * 0.72 + s.credibilityScore * 0.28;
+    return {source: s, relevance, combined};
+  });
+
+  const hasStrongMatch = scored.some((x) => x.relevance >= 55);
+  const filtered = hasStrongMatch
+    ? scored.filter((x) => x.relevance >= 26)
+    : scored;
+
+  const sources = filtered
+    .sort((a, b) => b.combined - a.combined)
+    .map((x) => x.source);
+
   return {sources, errors};
 }

@@ -187,7 +187,7 @@ export function TasksDashboard(props: TasksDashboardProps) {
   const completedTasks = tasks.filter((t) => t.status === 'tamamlandi');
   const failedTasks = tasks.filter((t) => t.status === 'hata');
   const quota = canPerformWebQuery(state);
-  const currentLimit = state.modelConfig?.maxDailyWebQueries ?? 500;
+  const currentLimit = state.modelConfig?.maxDailyWebQueries ?? 5000;
 
   const dailyGoal = state.modelConfig?.dailyResearchGoal ?? 3;
   const weeklyGoal = state.modelConfig?.weeklyResearchGoal ?? 12;
@@ -310,14 +310,14 @@ export function TasksDashboard(props: TasksDashboardProps) {
           <span>
             Kota {state.modelConfig?.usedWebQueriesToday ?? 0}/{currentLimit}
           </span>
-          {props.onUpdateQuota && currentLimit < 2000 && (
+          {props.onUpdateQuota && currentLimit < 20000 && (
             <button
               type="button"
-              onClick={() => props.onUpdateQuota?.(Math.min(2000, currentLimit + 500))}
+              onClick={() => props.onUpdateQuota?.(Math.min(20000, currentLimit + 1000))}
               className="text-[#0284C7] dark:text-[#7DD3FC] hover:underline cursor-pointer"
-              title="Günlük web kotasını +500 artır"
+              title="Günlük web kotasını +1000 artır"
             >
-              +500
+              +1000
             </button>
           )}
           <span aria-hidden="true">·</span>

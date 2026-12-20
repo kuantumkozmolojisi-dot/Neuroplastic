@@ -617,19 +617,19 @@ export function runEngineSelfTests(): SelfTestResult[] {
     results.push({id: 't-custom-micro-agent', name: 'Özel küçük zeka işçisi', passed: false, detail: String(err)});
   }
 
-  // Test 27: Quota limit raised from 60 to 500 by default and auto-upgraded on load
+  // Test 27: Quota limit raised from 500 to 5000 by default and auto-upgraded on load
   try {
     const defCfg = createDefaultModelConfig();
     const migrated = normalizeLoadedState({
-      modelConfig: {...defCfg, maxDailyWebQueries: 60},
+      modelConfig: {...defCfg, maxDailyWebQueries: 500},
     });
-    const passed = defCfg.maxDailyWebQueries === 500 && migrated.modelConfig?.maxDailyWebQueries === 500;
+    const passed = defCfg.maxDailyWebQueries === 5000 && migrated.modelConfig?.maxDailyWebQueries === 5000;
     results.push({
       id: 't-quota-upgrade',
-      name: 'Yükseltilmiş günlük kota (500) ve eski kayıt geçişi',
+      name: 'Yükseltilmiş günlük kota (5000) ve eski kayıt geçişi',
       passed,
       detail: passed
-        ? 'Varsayılan günlük kota 500 olarak ayarlandı ve eski 60 limitli kayıtlar otomatik yükseltildi.'
+        ? 'Varsayılan günlük kota 5000 olarak ayarlandı ve eski 500 limitli kayıtlar otomatik yükseltildi.'
         : 'Kota yükseltmesi doğrulanamadı.',
     });
   } catch (err) {

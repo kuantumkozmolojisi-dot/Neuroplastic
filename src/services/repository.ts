@@ -72,7 +72,7 @@ export async function upsertUserProfile(user: User): Promise<void> {
         ownerId: uid,
         displayName: (user.displayName || 'Koza Kullanıcısı').slice(0, 120),
         preferredEngine: 'gemini',
-        dailyQueryLimit: 500,
+        dailyQueryLimit: 5000,
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
       });

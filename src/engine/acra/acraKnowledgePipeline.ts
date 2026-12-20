@@ -4,6 +4,7 @@ import {WebSourceRecord} from '../types';
 import {runMultiSourceWebSearch} from '../webSearchAdapters';
 import {perceiveInput, normalizeEntityKey} from './acraPerception';
 import {runBasliderAcra} from './basliderCore';
+import {synthesizeTopicAnswer} from './acraLanguageSynthesis';
 import {
   AcraIgnoranceReport,
   AcraMemoryState,
@@ -22,9 +23,12 @@ export type WebSearchExecutor = (
 
 const AGENT_NAMES: Record<string, string> = {
   'acra-uzman-anlam': 'Derin Anlam & Kavram Uzmanı',
+  'acra-uzman-sentez': 'Sentez & Doğrudan Cevap Uzmanı',
   'acra-uzman-mantik': 'Mantık & Tutarlılık Uzmanı',
+  'acra-uzman-yuksek-mantik': 'Yüksek Mantık & Eşdeğerlik Uzmanı',
   'acra-uzman-matematik': 'Nicel Mantık & Denklem Uzmanı',
   'acra-uzman-dilbilgisi': 'A–Z Türkçe Dil Bilgisi Uzmanı',
+  'acra-uzman-cumle': 'Sözcük Doğrulama & Cümle İnşa Uzmanı',
   'acra-uzman-python': '5’li Python Mühendislik Ekibi',
   'acra-uzman-strateji': 'Kök Neden & Strateji Uzmanı',
 };
@@ -212,8 +216,13 @@ export function runDepotIntakeRouter(
     const rawSentences = src.excerpt
       .split(/(?<=[.!?])\s+|\n+/)
       .map((s) => s.trim())
-      .filter((s) => s.length >= 18 && s.length <= 360)
-      .slice(0, 4);
+      .filter(
+        (s) =>
+          s.length >= 18 &&
+          s.length <= 360 &&
+          !/baslikli akademik calisma|may refer to|anlam ayrimi/i.test(foldTurkish(s)),
+      )
+      .slice(0, 5);
 
     for (const sent of rawSentences) {
       const target = classifyKnowledgeCategory(sent);
@@ -495,19 +504,46 @@ export async function runAutonomousKnowledgePipeline(
           f.evidenceIds.includes(topicTag) ||
           foldTurkish(f.rawText).includes(conceptKey)),
     );
-    const synthesized =
+    const syn =
       matchedSemantic.length > 0 && initialSession.novelConclusions.length === 0
-        ? `Doğrulanmış Semantik Bellekten doğrudan yanıt (${matchedSemantic.length} kayıt):\n${matchedSemantic
-            .slice(0, 4)
-            .map((f) => `• ${f.rawText}`)
-            .join('\n')}`
-        : initialSession.finalAnswer;
+        ? synthesizeTopicAnswer({
+            topic,
+            facts: matchedSemantic,
+            rules: prevMemory.semantic.rules,
+            memory: prevMemory,
+          })
+        : null;
+    const synthesized = syn ? syn.formattedAnswer : initialSession.finalAnswer;
+    const memoryFinalSession = syn
+      ? {
+          ...initialSession,
+          finalAnswer: synthesized,
+          specialistContributions: [
+            {
+              agentId: 'acra-uzman-sentez',
+              agentName: 'Sentez & Doğrudan Cevap Uzmanı',
+              domain: 'Anlam Sentezi & Net Yanıt',
+              summary: `Semantik bellekteki ${matchedSemantic.length} doğrulanmış olgudan doğrudan yanıt kuruldu.`,
+              proposedPropositions: [],
+              proposedRules: [],
+              findings: [
+                syn.leadDefinition,
+                ...syn.keyPoints,
+                ...syn.exampleSentences.map((s) => `Örnek Cümle (${s.patternName}): "${s.sentence}"`),
+              ],
+              confidence: 0.94,
+              auditStatus: 'onaylandi' as const,
+            },
+            ...initialSession.specialistContributions,
+          ],
+        }
+      : initialSession;
 
     steps.push({
       step: 1,
       actor: 'Başlider Çekirdek',
       title: 'Yerel & Semantik Bellek Yeterli Bulundu',
-      detail: 'Dış araştırma gerekmeden doğrulanmış bellek ve akıl yürütme ile yanıtlandı.',
+      detail: 'Dış araştırma gerekmeden doğrulanmış bellek ve Sentez Uzmanı ile net yanıt verildi.',
       status: 'tamamlandi',
     });
 
@@ -522,7 +558,7 @@ export async function runAutonomousKnowledgePipeline(
       synthesizedKnowledgeAnswer: synthesized,
       pipelineSteps: steps,
       initialSession,
-      finalSession: initialSession,
+      finalSession: memoryFinalSession,
     };
   }
 
@@ -647,21 +683,44 @@ export async function runAutonomousKnowledgePipeline(
   };
   finalSession.memoryAfter = finalMemoryWithLesson;
 
-  const topFacts = acceptedFacts
-    .slice(0, 4)
-    .map((f) => `• ${f.rawText}`)
-    .join('\n');
-
-  const synthesizedKnowledgeAnswer =
+  const syn =
     acceptedFacts.length > 0
-      ? `"${topic}" araştırılıp doğrulandı ve ${targetAgentName} birimine teslim edildi:\n${topFacts}`
-      : finalSession.finalAnswer;
+      ? synthesizeTopicAnswer({
+          topic,
+          facts: acceptedFacts,
+          rules: nextMemory.semantic.rules,
+          memory: finalMemoryWithLesson,
+        })
+      : null;
+
+  const synthesizedKnowledgeAnswer = syn ? syn.formattedAnswer : finalSession.finalAnswer;
+
+  if (syn) {
+    finalSession.specialistContributions = [
+      {
+        agentId: 'acra-uzman-sentez',
+        agentName: 'Sentez & Doğrudan Cevap Uzmanı',
+        domain: 'Anlam Sentezi & Net Yanıt',
+        summary: `"${topic}" hakkında ${syn.relevantFactCount} ilgili olgu ayıklanıp net yanıt oluşturuldu.`,
+        proposedPropositions: [],
+        proposedRules: [],
+        findings: [
+          `Ana Tanım: ${syn.leadDefinition}`,
+          ...syn.keyPoints,
+          ...syn.exampleSentences.map((s) => `Kurulan Örnek Cümle (${s.patternName}): "${s.sentence}"`),
+        ],
+        confidence: 0.94,
+        auditStatus: 'onaylandi',
+      },
+      ...finalSession.specialistContributions,
+    ];
+  }
 
   steps.push({
     step: 5,
-    actor: targetAgentName,
-    title: 'Bilmeyen Ajana Teslim Edildi & Yanıt Üretildi',
-    detail: `${acceptedFacts.length} doğrulanmış olgu semantik belleğe işlendi; sistem artık "${topic}" sorusunu doğrudan yanıtlayabiliyor.`,
+    actor: `Sentez Uzmanı → ${targetAgentName}`,
+    title: 'Ajana Teslim Edildi & Net Cevap Sentezlendi',
+    detail: `${acceptedFacts.length} doğrulanmış olgu "${targetAgentName}" birimine ve Semantik Belleğe teslim edilip net yanıt üretildi.`,
     status: 'tamamlandi',
   });
 

@@ -20,7 +20,7 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 const PORT = Number(process.env.PORT || 3000);
-const DAILY_QUERY_LIMIT = Math.max(10, Math.min(2000, Number(process.env.KOZA_DAILY_QUERY_LIMIT || 500)));
+const DAILY_QUERY_LIMIT = Math.max(10, Math.min(20000, Number(process.env.KOZA_DAILY_QUERY_LIMIT || 5000)));
 const WORKER_INTERVAL_MS = Math.max(60_000, Number(process.env.KOZA_WORKER_INTERVAL_MS || 15 * 60_000));
 
 // Server-side model availability check (never exposes secret values!)
