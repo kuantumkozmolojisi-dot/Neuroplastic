@@ -29,6 +29,7 @@
     "noEmit": true
   },
   "exclude": [
-    "dist"
+    "dist",
+    "supabase/functions"
   ]
 }
