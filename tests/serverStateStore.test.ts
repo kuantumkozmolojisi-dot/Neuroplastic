@@ -2,10 +2,10 @@ import test, {after} from 'node:test';
 import assert from 'node:assert/strict';
 import {rm} from 'node:fs/promises';
 import path from 'node:path';
-import {loadPersistentState, persistState, flushPersistentState} from '../serverStateStore.ts';
+import {loadPersistentState, persistState, closePersistentStore} from '../serverStateStore.ts';
 
 after(async () => {
-  await flushPersistentState();
+  await closePersistentStore();
   await rm(path.resolve(process.env.KOZA_DATA_DIR || './data'), {recursive: true, force: true});
 });
 
