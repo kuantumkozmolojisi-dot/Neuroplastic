@@ -6,6 +6,12 @@ import {isAllowlistedResearchUrl, sanitizeExternalText} from './src/engine/secur
 import {createInitialState} from './src/engine/kozaEngine.ts';
 import {orchestrateTaskStep, getNextRunnableTask, planMultiDomainGoals} from './src/engine/agentOrchestrator.ts';
 import {createResearchTask} from './src/engine/researchAgent.ts';
+import type {AgentRoleId, KnowledgeDomainId} from './src/engine/types.ts';
+import {
+  isGeminiServerConfigured,
+  planGeminiGoals,
+  runGeminiAgentTask,
+} from './src/server/geminiAgent.ts';
 
 dotenv.config();
 
@@ -16,10 +22,10 @@ const PORT = Number(process.env.PORT || 3000);
 const DAILY_QUERY_LIMIT = Math.max(10, Math.min(300, Number(process.env.KOZA_DAILY_QUERY_LIMIT || 60)));
 const WORKER_INTERVAL_MS = Math.max(60_000, Number(process.env.KOZA_WORKER_INTERVAL_MS || 15 * 60_000));
 
-// Server-side optional model availability check (never exposes secret values!)
-const hasExternalModel = Boolean(
-  process.env.KOZA_MODEL_API_KEY && process.env.KOZA_MODEL_ENDPOINT,
-);
+// Server-side model availability check (never exposes secret values!)
+const hasExternalModel = () =>
+  isGeminiServerConfigured() ||
+  Boolean(process.env.KOZA_MODEL_API_KEY && process.env.KOZA_MODEL_ENDPOINT);
 
 // Real in-process background agent state (active when this Node server is running)
 let serverState = createInitialState();
@@ -61,14 +67,19 @@ async function createApp() {
   app.use(express.json({limit: '256kb'}));
 
   app.get('/api/health', (_req, res) => {
+    const geminiReady = isGeminiServerConfigured();
+    const externalReady = hasExternalModel();
     res.json({
       ok: true,
       backgroundWorkerActive: true,
       workerBusy,
-      modelAvailable: hasExternalModel,
-      modelLabel: hasExternalModel
-        ? 'Sunucu üzerinden bağlı harici model'
-        : 'Harici model yapılandırılmadı (Yerel Hibrit Motor etkin)',
+      modelAvailable: externalReady,
+      geminiConfigured: geminiReady,
+      modelLabel: geminiReady
+        ? 'Gemini Ajan Motoru (gemini-helium · Google Search & Araçlar aktif)'
+        : externalReady
+          ? 'Sunucu üzerinden bağlı harici model'
+          : 'Harici model yapılandırılmadı (Yerel Hibrit Motor etkin)',
       dailyQueriesUsed: getDailyUsed(),
       dailyQueryLimit: DAILY_QUERY_LIMIT,
       serverTaskCount: serverState.researchTasks?.length || 0,
@@ -102,12 +113,101 @@ async function createApp() {
     res.status(201).json({task});
   });
 
-  app.post('/api/agent/plan', (req, res) => {
+  app.post('/api/agent/execute', async (req, res) => {
+    const topic = typeof req.body?.topic === 'string' ? req.body.topic.trim().slice(0, 160) : '';
+    if (topic.length < 2) {
+      res.status(400).json({error: 'Geçerli bir araştırma konusu girilmelidir.'});
+      return;
+    }
+    const domain = (typeof req.body?.domain === 'string' ? req.body.domain : 'biyoloji') as KnowledgeDomainId;
+    const existingConcepts = Array.isArray(req.body?.existingConcepts)
+      ? req.body.existingConcepts.filter((x: unknown): x is string => typeof x === 'string').slice(0, 12)
+      : [];
+    const existingConflicts = Array.isArray(req.body?.existingConflicts)
+      ? req.body.existingConflicts.filter((x: unknown): x is string => typeof x === 'string').slice(0, 6)
+      : [];
+    const agentPipeline = Array.isArray(req.body?.agentPipeline)
+      ? (req.body.agentPipeline.filter((x: unknown): x is string => typeof x === 'string').slice(0, 9) as AgentRoleId[])
+      : undefined;
+
+    try {
+      const result = await runGeminiAgentTask({
+        topic,
+        domain,
+        existingConcepts,
+        existingConflicts,
+        agentPipeline,
+      });
+      res.json(result);
+    } catch (err) {
+      const status = Number((err as {statusCode?: number; status?: number})?.statusCode || (err as {status?: number})?.status || 502);
+      const message = err instanceof Error ? err.message : 'Gemini ajan çalıştırması başarısız oldu.';
+      res.status(status >= 400 && status <= 599 ? status : 502).json({error: message});
+    }
+  });
+
+  app.post('/api/agent/plan', async (req, res) => {
     const rawCount = Number(req.body?.count || 6);
     const count = Math.max(1, Math.min(10, Number.isFinite(rawCount) ? rawCount : 6));
+    const useGemini = Boolean(req.body?.useGemini) && isGeminiServerConfigured();
+
+    if (useGemini) {
+      try {
+        const existingTopics = Array.isArray(req.body?.existingTopics)
+          ? req.body.existingTopics.filter((x: unknown): x is string => typeof x === 'string').slice(0, 20)
+          : (serverState.researchTasks || []).map((t) => t.topic);
+        const weakConcepts = Array.isArray(req.body?.weakConcepts)
+          ? req.body.weakConcepts.filter((x: unknown): x is string => typeof x === 'string').slice(0, 12)
+          : [];
+        const conflicts = Array.isArray(req.body?.conflicts)
+          ? req.body.conflicts.filter((x: unknown): x is string => typeof x === 'string').slice(0, 6)
+          : [];
+        const goals = await planGeminiGoals({existingTopics, weakConcepts, conflicts, count});
+        res.json({mode: 'gemini', goals, addedCount: goals.length});
+        return;
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Gemini planlama hatası.';
+        res.status(502).json({error: message});
+        return;
+      }
+    }
+
     const out = planMultiDomainGoals(serverState, count);
     serverState = out.state;
-    res.json({addedCount: out.addedCount, totalTasks: serverState.researchTasks?.length || 0});
+    res.json({mode: 'yerel_hibrit', addedCount: out.addedCount, totalTasks: serverState.researchTasks?.length || 0});
+  });
+
+  app.post('/api/agent/automate', async (req, res) => {
+    const engine = req.body?.engine === 'yerel_hibrit' ? 'yerel_hibrit' : 'gemini';
+    const topic = typeof req.body?.topic === 'string' ? req.body.topic.trim().slice(0, 160) : '';
+    const domain = (typeof req.body?.domain === 'string' ? req.body.domain : 'biyoloji') as KnowledgeDomainId;
+    const ruleName = typeof req.body?.ruleName === 'string' ? req.body.ruleName.trim().slice(0, 120) : 'Otomasyon Kuralı';
+    const agentPipeline = Array.isArray(req.body?.agentPipeline)
+      ? (req.body.agentPipeline.filter((x: unknown): x is string => typeof x === 'string').slice(0, 9) as AgentRoleId[])
+      : undefined;
+
+    if (engine === 'gemini') {
+      if (!isGeminiServerConfigured()) {
+        res.status(503).json({error: 'GEMINI_API_KEY tanımlı değil. Settings > Secrets panelinden ekleyin veya motoru Yerel Hibrit olarak seçin.'});
+        return;
+      }
+      try {
+        const targetTopic = topic || getNextRunnableTask(serverState)?.topic || 'Nöroplastisite ve aralıklı tekrar';
+        const result = await runGeminiAgentTask({
+          topic: targetTopic,
+          domain,
+          agentPipeline,
+        });
+        res.json({mode: 'gemini', ruleName, result});
+      } catch (err) {
+        const message = err instanceof Error ? err.message : 'Otomasyon çalıştırması başarısız oldu.';
+        res.status(502).json({error: message});
+      }
+      return;
+    }
+
+    const tick = await runOneBackgroundTick();
+    res.json({mode: 'yerel_hibrit', ruleName, ...tick});
   });
 
   app.post('/api/agent/run-tick', async (_req, res) => {

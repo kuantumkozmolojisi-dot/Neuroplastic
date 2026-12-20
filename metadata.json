@@ -2,5 +2,5 @@
   "name": "Koza — Kendi Kendini Eğiten Zihin",
   "description": "Hiçbir dış API kullanmadan tamamen cihazınızda öğrenen, kavramları bağlayan ve larvadan kelebeğe evrilen profesyonel PWA zihin sistemi.",
   "requestFramePermissions": [],
-  "majorCapabilities": []
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

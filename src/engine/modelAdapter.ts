@@ -50,6 +50,7 @@ export interface BackendHealthStatus {
   connected: boolean;
   backgroundWorkerActive: boolean;
   modelAvailable: boolean;
+  geminiConfigured?: boolean;
   modelLabel: string;
   dailyQueriesUsed: number;
   dailyQueryLimit: number;
@@ -74,6 +75,7 @@ export async function checkBackendStatus(): Promise<BackendHealthStatus> {
       connected: true,
       backgroundWorkerActive: Boolean(data.backgroundWorkerActive),
       modelAvailable: Boolean(data.modelAvailable),
+      geminiConfigured: Boolean(data.geminiConfigured),
       modelLabel: data.modelLabel || 'Yapılandırılmadı (Yerel Hibrit)',
       dailyQueriesUsed: Number(data.dailyQueriesUsed || 0),
       dailyQueryLimit: Number(data.dailyQueryLimit || 60),
@@ -84,6 +86,7 @@ export async function checkBackendStatus(): Promise<BackendHealthStatus> {
       connected: false,
       backgroundWorkerActive: false,
       modelAvailable: false,
+      geminiConfigured: false,
       modelLabel: 'Harici model bağlı değil (Statik/Tarayıcı modu)',
       dailyQueriesUsed: 0,
       dailyQueryLimit: 60,

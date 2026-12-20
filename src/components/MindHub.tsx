@@ -30,6 +30,7 @@ import {GraphFilter, NeuralButterflyCanvas} from './NeuralButterflyCanvas';
 import {NeuralBrain3D} from './NeuralBrain3D';
 import {LiveMindTracePanel} from './LiveMindTracePanel';
 import {MemoryView} from './MemoryView';
+import {SupabaseSchemaPanel} from './SupabaseSchemaPanel';
 
 interface MindHubProps {
   state: KozaMemoryState;
@@ -821,6 +822,10 @@ export function MindHub(props: MindHubProps) {
               </div>
             </div>
           </section>
+
+          <div className="lg:col-span-12">
+            <SupabaseSchemaPanel />
+          </div>
         </div>
       )}
     </div>

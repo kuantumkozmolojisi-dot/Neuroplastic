@@ -2,6 +2,7 @@ import {FormEvent, useEffect, useMemo, useState} from 'react';
 import {
   AlertTriangle,
   ArrowUp,
+  Bot,
   ChevronDown,
   ChevronUp,
   Clock,
@@ -31,6 +32,8 @@ import {
 } from '../engine/agentOrchestrator';
 import {BackendHealthStatus} from '../engine/modelAdapter';
 import {canPerformWebQuery} from '../engine/securityManager';
+import type {AutomationRule} from '../services/repository';
+import {AutomationPanel} from './AutomationPanel';
 import {ChatView} from './ChatView';
 
 interface TasksDashboardProps {
@@ -50,6 +53,15 @@ interface TasksDashboardProps {
   onBoostPriority: (taskId: string) => void;
   onRetryTask: (taskId: string) => void;
   onDeleteTask: (taskId: string) => void;
+  onRunGeminiTask: (taskId: string) => void;
+  onPlanGeminiGoals: () => void;
+  agentErrorNote?: string | null;
+  automationRules: AutomationRule[];
+  runningRuleId: string | null;
+  onCreateAutomationRule: (rule: Omit<AutomationRule, 'id' | 'runsToday' | 'lastOutcome' | 'updatedAt'>) => void;
+  onToggleAutomationRule: (ruleId: string) => void;
+  onRunAutomationRule: (rule: AutomationRule) => void;
+  onDeleteAutomationRule: (ruleId: string) => void;
   onOpenResults: () => void;
   onOpenMind: () => void;
   // ChatView props
@@ -386,17 +398,27 @@ export function TasksDashboard(props: TasksDashboardProps) {
                   Ana Ajan Görev Yönetimi
                 </h1>
                 <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-                  Yeni araştırma hedefi verin veya merak ajanının 9 bilgi alanından 10 hedef planlamasını başlatın.
+                  Yeni araştırma hedefi verin, gerçek Gemini ajan döngüsünü veya 9 bilgi alanından çoklu planlamayı başlatın.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={props.onPlanGeminiGoals}
+                  disabled={Boolean(runningTaskId) || !backendHealth.geminiConfigured}
+                  className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-sky-500/50 bg-sky-500/10 text-xs font-medium text-sky-700 dark:text-sky-300 hover:border-sky-400 disabled:opacity-40 transition-colors cursor-pointer"
+                  title={backendHealth.geminiConfigured ? 'Gemini ile akıllı hedefler üret' : 'GEMINI_API_KEY yapılandırılmadı'}
+                >
+                  <Bot className="w-3.5 h-3.5" />
+                  <span>Gemini ile Planla</span>
+                </button>
                 <button
                   type="button"
                   onClick={props.onPlanAutonomous10}
                   className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-slate-300 dark:border-slate-700 text-xs font-medium text-slate-800 dark:text-slate-200 hover:border-[#E8A849] transition-colors cursor-pointer"
                 >
                   <Sparkles className="w-3.5 h-3.5 text-[#E8A849]" />
-                  <span>Çok Alanlı 10 Hedef Planla</span>
+                  <span>Çok Alanlı 10 Hedef</span>
                 </button>
                 <button
                   type="button"
@@ -409,10 +431,16 @@ export function TasksDashboard(props: TasksDashboardProps) {
                   ) : (
                     <Play className="w-3.5 h-3.5" />
                   )}
-                  <span>Sıradaki Görevi Şimdi Yürüt</span>
+                  <span>Sıradakini Yürüt</span>
                 </button>
               </div>
             </div>
+            {props.agentErrorNote && (
+              <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300 flex items-center gap-2">
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                <span>{props.agentErrorNote}</span>
+              </div>
+            )}
 
             <form onSubmit={handleSubmit} className="space-y-3">
               <div className="flex flex-col sm:flex-row gap-2">
@@ -449,6 +477,16 @@ export function TasksDashboard(props: TasksDashboardProps) {
               </div>
             </form>
           </section>
+
+          <AutomationPanel
+            rules={props.automationRules}
+            runningRuleId={props.runningRuleId}
+            geminiConfigured={Boolean(backendHealth.geminiConfigured)}
+            onCreateRule={props.onCreateAutomationRule}
+            onToggleRule={props.onToggleAutomationRule}
+            onRunRule={props.onRunAutomationRule}
+            onDeleteRule={props.onDeleteAutomationRule}
+          />
 
           {/* Task Queue & 10-Step Agent Pipeline Inspector */}
           <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
@@ -568,19 +606,37 @@ export function TasksDashboard(props: TasksDashboardProps) {
                               </button>
                             ) : (
                               task.status !== 'tamamlandi' && (
-                                <button
-                                  type="button"
-                                  disabled={Boolean(runningTaskId) || !quota.allowed}
-                                  onClick={() => props.onRunTaskStep(task.id)}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-[#E8A849] text-[#090C11] text-xs font-semibold hover:bg-[#F0B65E] disabled:opacity-40 cursor-pointer"
-                                >
-                                  {isRunning ? (
-                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                  ) : (
-                                    <Play className="w-3.5 h-3.5" />
+                                <>
+                                  {backendHealth.geminiConfigured && (
+                                    <button
+                                      type="button"
+                                      disabled={Boolean(runningTaskId)}
+                                      onClick={() => props.onRunGeminiTask(task.id)}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-[#38BDF8] text-[#070A0F] text-xs font-semibold hover:bg-[#7DD3FC] disabled:opacity-40 cursor-pointer"
+                                      title="Gerçek Gemini Ajan + Google Search + Araçlar ile çalıştır"
+                                    >
+                                      {isRunning ? (
+                                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                      ) : (
+                                        <Bot className="w-3.5 h-3.5" />
+                                      )}
+                                      <span>Ajanla Çalıştır</span>
+                                    </button>
                                   )}
-                                  <span>{task.completedSubtopics.length > 0 ? 'Devam Et' : 'Başlat'}</span>
-                                </button>
+                                  <button
+                                    type="button"
+                                    disabled={Boolean(runningTaskId) || !quota.allowed}
+                                    onClick={() => props.onRunTaskStep(task.id)}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md bg-[#E8A849] text-[#090C11] text-xs font-semibold hover:bg-[#F0B65E] disabled:opacity-40 cursor-pointer"
+                                  >
+                                    {isRunning ? (
+                                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                    ) : (
+                                      <Play className="w-3.5 h-3.5" />
+                                    )}
+                                    <span>{task.completedSubtopics.length > 0 ? 'Devam Et' : 'Başlat'}</span>
+                                  </button>
+                                </>
                               )
                             )}
                             {task.status !== 'tamamlandi' && task.status !== 'duraklatildi' && (

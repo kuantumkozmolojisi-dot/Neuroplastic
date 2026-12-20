@@ -1,0 +1,254 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Hardened reusable primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isVerifiedUser() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidDomain(d) {
+      return d is string && d in ['matematik', 'fizik', 'biyoloji', 'kimya', 'tarih', 'astronomi', 'psikoloji', 'bilgisayar', 'dil'];
+    }
+
+    function isValidRuleDomain(d) {
+      return d is string && d in ['tum_alanlar', 'matematik', 'fizik', 'biyoloji', 'kimya', 'tarih', 'astronomi', 'psikoloji', 'bilgisayar', 'dil'];
+    }
+
+    function isValidAgent(a) {
+      return a is string && a in ['ana_ajan', 'arastirma', 'ogrenme', 'dogrulama', 'akil_yurutme', 'dil', 'hafiza', 'test', 'merak'];
+    }
+
+    // Entity validators (never reference resource/existing/diff inside validators)
+    function isValidUserProfile(data, userId) {
+      return data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.preferredEngine is string && data.preferredEngine in ['gemini', 'yerel_hibrit']
+        && data.dailyQueryLimit is int && data.dailyQueryLimit >= 10 && data.dailyQueryLimit <= 300
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserPrivateInfo(data, userId) {
+      return data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 254
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidResearchTask(data, userId) {
+      return data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId)
+        && data.topic is string && data.topic.size() >= 2 && data.topic.size() <= 180
+        && isValidDomain(data.domain)
+        && data.origin is string && data.origin in ['kullanici', 'koza_merak', 'otonom_plan']
+        && data.status is string && data.status in ['planlandi', 'calisiyor', 'duraklatildi', 'tamamlandi', 'hata']
+        && data.priority is int && data.priority >= 1 && data.priority <= 5
+        && data.comprehensionDepth is string && data.comprehensionDepth in ['yok', 'yuzeysel', 'derin_metin']
+        && data.synthesizedSummary is string && data.synthesizedSummary.size() <= 4000
+        && data.sourceCount is int && data.sourceCount >= 0 && data.sourceCount <= 500
+        && data.claimCount is int && data.claimCount >= 0 && data.claimCount <= 500
+        && (!('testAccuracy' in data) || (data.testAccuracy is int && data.testAccuracy >= 0 && data.testAccuracy <= 100))
+        && (!('errorMessage' in data) || (data.errorMessage is string && data.errorMessage.size() <= 500))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTaskClaim(data, userId, taskId) {
+      return data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId)
+        && data.taskId is string && data.taskId == taskId && isValidId(data.taskId)
+        && data.text is string && data.text.size() >= 4 && data.text.size() <= 1000
+        && data.kind is string && data.kind in ['tanim', 'iddia', 'ornek', 'karsi_ornek', 'nedensel']
+        && data.sourceTitle is string && data.sourceTitle.size() <= 300
+        && data.sourceUrl is string && data.sourceUrl.size() <= 600
+        && data.sourceDepth is string && data.sourceDepth in ['baslik_ozet', 'genis_metin']
+        && data.status is string && data.status in ['dogrulandi', 'hipotez', 'celiskili', 'duzeltildi']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidAutomationRule(data, userId) {
+      return data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
+        && data.triggerType is string && data.triggerType in ['interval', 'conflict_detected', 'low_accuracy', 'new_concept']
+        && data.intervalMinutes is int && data.intervalMinutes >= 5 && data.intervalMinutes <= 1440
+        && isValidRuleDomain(data.targetDomain)
+        && data.engine is string && data.engine in ['gemini', 'yerel_hibrit']
+        && data.agentPipeline is list && data.agentPipeline.size() >= 1 && data.agentPipeline.size() <= 9 && isValidAgent(data.agentPipeline[0])
+        && data.enabled is bool
+        && data.maxDailyRuns is int && data.maxDailyRuns >= 1 && data.maxDailyRuns <= 48
+        && data.runsToday is int && data.runsToday >= 0 && data.runsToday <= 48
+        && data.lastOutcome is string && data.lastOutcome.size() <= 400
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAgentRun(data, userId) {
+      return data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId)
+        && (!('taskId' in data) || isValidId(data.taskId))
+        && (!('ruleId' in data) || isValidId(data.ruleId))
+        && isValidAgent(data.agent)
+        && data.mode is string && data.mode in ['gemini', 'yerel_hibrit']
+        && data.topic is string && data.topic.size() >= 1 && data.topic.size() <= 180
+        && data.action is string && data.action.size() >= 1 && data.action.size() <= 180
+        && data.outcome is string && data.outcome.size() >= 1 && data.outcome.size() <= 600
+        && data.ok is bool
+        && data.durationMs is int && data.durationMs >= 0 && data.durationMs <= 600000
+        && data.citationCount is int && data.citationCount >= 0 && data.citationCount <= 200
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSyncSnapshot(data, userId) {
+      return data.ownerId is string && data.ownerId == userId && isValidId(data.ownerId)
+        && data.label is string && data.label.size() >= 1 && data.label.size() <= 120
+        && data.conceptCount is int && data.conceptCount >= 0 && data.conceptCount <= 50000
+        && data.edgeCount is int && data.edgeCount >= 0 && data.edgeCount <= 200000
+        && data.verifiedCount is int && data.verifiedCount >= 0 && data.verifiedCount <= 200000
+        && data.accuracyPercent is int && data.accuracyPercent >= 0 && data.accuracyPercent <= 100
+        && data.createdAt is timestamp;
+    }
+
+    // 1. User Profile (non-PII)
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow create: if isOwner(userId) && isValidId(userId)
+        && incoming().keys().hasAll(['ownerId', 'displayName', 'preferredEngine', 'dailyQueryLimit', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['ownerId', 'displayName', 'preferredEngine', 'dailyQueryLimit', 'createdAt', 'updatedAt'])
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isOwner(userId) && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'preferredEngine', 'dailyQueryLimit', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // 2. Isolated PII subcollection
+      match /private/{docId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(docId);
+        allow create: if isOwner(userId) && isValidId(userId) && isValidId(docId)
+          && incoming().keys().hasAll(['ownerId', 'email', 'createdAt', 'updatedAt'])
+          && incoming().keys().hasOnly(['ownerId', 'email', 'createdAt', 'updatedAt'])
+          && isValidUserPrivateInfo(incoming(), userId)
+          && incoming().email == request.auth.token.email
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isOwner(userId) && isValidId(userId) && isValidId(docId)
+          && isValidUserPrivateInfo(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().email == request.auth.token.email
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(docId);
+      }
+
+      // 3. Research Tasks (mirrors koza_tasks)
+      match /tasks/{taskId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(taskId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(userId) && isValidId(taskId)
+          && incoming().keys().hasAll(['ownerId', 'topic', 'domain', 'origin', 'status', 'priority', 'comprehensionDepth', 'synthesizedSummary', 'sourceCount', 'claimCount', 'createdAt', 'updatedAt'])
+          && incoming().keys().hasOnly(['ownerId', 'topic', 'domain', 'origin', 'status', 'priority', 'comprehensionDepth', 'synthesizedSummary', 'sourceCount', 'claimCount', 'testAccuracy', 'errorMessage', 'createdAt', 'updatedAt'])
+          && isValidResearchTask(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isOwner(userId) && isValidId(userId) && isValidId(taskId)
+          && isValidResearchTask(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'priority', 'comprehensionDepth', 'synthesizedSummary', 'sourceCount', 'claimCount', 'testAccuracy', 'errorMessage', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(taskId);
+
+        // 4. Normalized Claims subcollection (Master Gate checks parent task)
+        match /claims/{claimId} {
+          allow get: if isOwner(userId) && isValidId(userId) && isValidId(taskId) && isValidId(claimId);
+          allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+          allow create: if isOwner(userId) && isValidId(userId) && isValidId(taskId) && isValidId(claimId)
+            && incoming().keys().hasAll(['ownerId', 'taskId', 'text', 'kind', 'sourceTitle', 'sourceUrl', 'sourceDepth', 'status', 'createdAt'])
+            && incoming().keys().hasOnly(['ownerId', 'taskId', 'text', 'kind', 'sourceTitle', 'sourceUrl', 'sourceDepth', 'status', 'createdAt'])
+            && isValidTaskClaim(incoming(), userId, taskId)
+            && incoming().createdAt == request.time
+            && get(/databases/$(database)/documents/users/$(userId)/tasks/$(taskId)).data.ownerId == request.auth.uid;
+          allow update: if isOwner(userId) && isValidId(userId) && isValidId(taskId) && isValidId(claimId)
+            && isValidTaskClaim(incoming(), userId, taskId)
+            && incoming().ownerId == existing().ownerId
+            && incoming().taskId == existing().taskId
+            && incoming().createdAt == existing().createdAt
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'sourceDepth']);
+          allow delete: if isOwner(userId) && isValidId(userId) && isValidId(taskId) && isValidId(claimId);
+        }
+      }
+
+      // 5. Automation Rules (mirrors koza_automation_rules)
+      match /automation_rules/{ruleId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(ruleId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(userId) && isValidId(ruleId)
+          && incoming().keys().hasAll(['ownerId', 'name', 'triggerType', 'intervalMinutes', 'targetDomain', 'engine', 'agentPipeline', 'enabled', 'maxDailyRuns', 'runsToday', 'lastOutcome', 'createdAt', 'updatedAt'])
+          && incoming().keys().hasOnly(['ownerId', 'name', 'triggerType', 'intervalMinutes', 'targetDomain', 'engine', 'agentPipeline', 'enabled', 'maxDailyRuns', 'runsToday', 'lastOutcome', 'createdAt', 'updatedAt'])
+          && isValidAutomationRule(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isOwner(userId) && isValidId(userId) && isValidId(ruleId)
+          && isValidAutomationRule(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'triggerType', 'intervalMinutes', 'targetDomain', 'engine', 'agentPipeline', 'enabled', 'maxDailyRuns', 'runsToday', 'lastOutcome', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(ruleId);
+      }
+
+      // 6. Real Agent Run Logs (append-only from client)
+      match /agent_runs/{runId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(runId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(userId) && isValidId(runId)
+          && incoming().keys().hasAll(['ownerId', 'agent', 'mode', 'topic', 'action', 'outcome', 'ok', 'durationMs', 'citationCount', 'createdAt'])
+          && incoming().keys().hasOnly(['ownerId', 'taskId', 'ruleId', 'agent', 'mode', 'topic', 'action', 'outcome', 'ok', 'durationMs', 'citationCount', 'createdAt'])
+          && isValidAgentRun(incoming(), userId)
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(runId);
+      }
+
+      // 7. Sync Snapshots (mirrors koza_memory_snapshots)
+      match /sync_snapshots/{snapshotId} {
+        allow get: if isOwner(userId) && isValidId(userId) && isValidId(snapshotId);
+        allow list: if isOwner(userId) && existing().ownerId == request.auth.uid;
+        allow create: if isOwner(userId) && isValidId(userId) && isValidId(snapshotId)
+          && incoming().keys().hasAll(['ownerId', 'label', 'conceptCount', 'edgeCount', 'verifiedCount', 'accuracyPercent', 'createdAt'])
+          && incoming().keys().hasOnly(['ownerId', 'label', 'conceptCount', 'edgeCount', 'verifiedCount', 'accuracyPercent', 'createdAt'])
+          && isValidSyncSnapshot(incoming(), userId)
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isOwner(userId) && isValidId(userId) && isValidId(snapshotId);
+      }
+    }
+  }
+}

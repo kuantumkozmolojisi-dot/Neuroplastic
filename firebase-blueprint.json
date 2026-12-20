@@ -1,0 +1,358 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Publicly scoped non-PII user profile mirroring koza_profiles table.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "preferredEngine": {
+          "type": "string",
+          "enum": ["gemini", "yerel_hibrit"]
+        },
+        "dailyQueryLimit": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "displayName", "preferredEngine", "dailyQueryLimit", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Isolated PII record containing verified email only.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 254
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "email", "createdAt", "updatedAt"]
+    },
+    "ResearchTaskDoc": {
+      "title": "ResearchTaskDoc",
+      "description": "Normalized research task mirroring koza_tasks table.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "topic": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 180
+        },
+        "domain": {
+          "type": "string",
+          "enum": ["matematik", "fizik", "biyoloji", "kimya", "tarih", "astronomi", "psikoloji", "bilgisayar", "dil"]
+        },
+        "origin": {
+          "type": "string",
+          "enum": ["kullanici", "koza_merak", "otonom_plan"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["planlandi", "calisiyor", "duraklatildi", "tamamlandi", "hata"]
+        },
+        "priority": {
+          "type": "integer"
+        },
+        "comprehensionDepth": {
+          "type": "string",
+          "enum": ["yok", "yuzeysel", "derin_metin"]
+        },
+        "synthesizedSummary": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "sourceCount": {
+          "type": "integer"
+        },
+        "claimCount": {
+          "type": "integer"
+        },
+        "testAccuracy": {
+          "type": "integer"
+        },
+        "errorMessage": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "topic", "domain", "origin", "status", "priority", "comprehensionDepth", "synthesizedSummary", "sourceCount", "claimCount", "createdAt", "updatedAt"]
+    },
+    "TaskClaimDoc": {
+      "title": "TaskClaimDoc",
+      "description": "Normalized claim/evidence record mirroring koza_claims table.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "taskId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 1000
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["tanim", "iddia", "ornek", "karsi_ornek", "nedensel"]
+        },
+        "sourceTitle": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "sourceUrl": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "sourceDepth": {
+          "type": "string",
+          "enum": ["baslik_ozet", "genis_metin"]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["dogrulandi", "hipotez", "celiskili", "duzeltildi"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "taskId", "text", "kind", "sourceTitle", "sourceUrl", "sourceDepth", "status", "createdAt"]
+    },
+    "AutomationRuleDoc": {
+      "title": "AutomationRuleDoc",
+      "description": "Agent automation trigger rule mirroring koza_automation_rules table.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "triggerType": {
+          "type": "string",
+          "enum": ["interval", "conflict_detected", "low_accuracy", "new_concept"]
+        },
+        "intervalMinutes": {
+          "type": "integer"
+        },
+        "targetDomain": {
+          "type": "string",
+          "enum": ["tum_alanlar", "matematik", "fizik", "biyoloji", "kimya", "tarih", "astronomi", "psikoloji", "bilgisayar", "dil"]
+        },
+        "engine": {
+          "type": "string",
+          "enum": ["gemini", "yerel_hibrit"]
+        },
+        "agentPipeline": {
+          "type": "array"
+        },
+        "enabled": {
+          "type": "boolean"
+        },
+        "maxDailyRuns": {
+          "type": "integer"
+        },
+        "runsToday": {
+          "type": "integer"
+        },
+        "lastOutcome": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "name", "triggerType", "intervalMinutes", "targetDomain", "engine", "agentPipeline", "enabled", "maxDailyRuns", "runsToday", "lastOutcome", "createdAt", "updatedAt"]
+    },
+    "AgentRunDoc": {
+      "title": "AgentRunDoc",
+      "description": "Real execution trace mirroring koza_agent_runs table.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "taskId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "ruleId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "agent": {
+          "type": "string",
+          "enum": ["ana_ajan", "arastirma", "ogrenme", "dogrulama", "akil_yurutme", "dil", "hafiza", "test", "merak"]
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["gemini", "yerel_hibrit"]
+        },
+        "topic": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "action": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "outcome": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 600
+        },
+        "ok": {
+          "type": "boolean"
+        },
+        "durationMs": {
+          "type": "integer"
+        },
+        "citationCount": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "agent", "mode", "topic", "action", "outcome", "ok", "durationMs", "citationCount", "createdAt"]
+    },
+    "SyncSnapshotDoc": {
+      "title": "SyncSnapshotDoc",
+      "description": "Cloud snapshot summary mirroring koza_memory_snapshots table.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "conceptCount": {
+          "type": "integer"
+        },
+        "edgeCount": {
+          "type": "integer"
+        },
+        "verifiedCount": {
+          "type": "integer"
+        },
+        "accuracyPercent": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "label", "conceptCount", "edgeCount", "verifiedCount", "accuracyPercent", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "UserProfile" },
+      "description": "Non-PII profile and agent runtime preferences owned strictly by userId."
+    },
+    "/users/{userId}/private/{docId}": {
+      "schema": { "$ref": "UserPrivateInfo" },
+      "description": "Isolated PII document storing verified email strictly readable/writable by owner."
+    },
+    "/users/{userId}/tasks/{taskId}": {
+      "schema": { "$ref": "ResearchTaskDoc" },
+      "description": "Supabase-parallel research task rows scoped to authenticated owner."
+    },
+    "/users/{userId}/tasks/{taskId}/claims/{claimId}": {
+      "schema": { "$ref": "TaskClaimDoc" },
+      "description": "Normalized structured claims linked to parent task under Master Gate."
+    },
+    "/users/{userId}/automation_rules/{ruleId}": {
+      "schema": { "$ref": "AutomationRuleDoc" },
+      "description": "User-configurable automation triggers and agent pipelines."
+    },
+    "/users/{userId}/agent_runs/{runId}": {
+      "schema": { "$ref": "AgentRunDoc" },
+      "description": "Append-oriented real agent execution logs with mode and duration."
+    },
+    "/users/{userId}/sync_snapshots/{snapshotId}": {
+      "schema": { "$ref": "SyncSnapshotDoc" },
+      "description": "Cloud memory checkpoint metadata for cross-device tracking."
+    }
+  }
+}

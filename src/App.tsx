@@ -3,9 +3,12 @@ import {
   Brain,
   FileCheck2,
   ListChecks,
+  LogIn,
+  LogOut,
   Moon,
   Sun,
 } from 'lucide-react';
+import {onAuthStateChanged, type User} from 'firebase/auth';
 import {
   addBenchmarkItem,
   addManualRelation,
@@ -66,7 +69,10 @@ import {
   saveStateToIndexedDB,
 } from './engine/memoryDb';
 import {
+  AgentRunRecord,
   CuriosityItem,
+  ExtractedClaim,
+  KnowledgeDomainId,
   KozaMemoryState,
   MemorySnapshotMeta,
   ModelAdapterConfig,
@@ -74,12 +80,59 @@ import {
   RelationType,
   SupportedLang,
   VocabularyEntry,
+  WebSourceRecord,
 } from './engine/types';
+import {
+  auth,
+  signInWithGooglePopup,
+  signOutCurrentUser,
+} from './services/firebase';
+import {
+  AutomationRule,
+  deleteCloudAutomationRule,
+  loadCloudAutomationRules,
+  logCloudAgentRun,
+  saveCloudAutomationRule,
+  syncClaimsToCloud,
+  syncTaskToCloud,
+  upsertUserProfile,
+} from './services/repository';
 import {TasksDashboard} from './components/TasksDashboard';
 import {ResultsCenter, ResultsCenterTab} from './components/ResultsCenter';
 import {MindHub} from './components/MindHub';
 import {PWAInstallButton} from './components/PWAInstallButton';
 import {OfflineIndicator} from './components/OfflineIndicator';
+
+const DEFAULT_AUTOMATION_RULES: AutomationRule[] = [
+  {
+    id: 'rule-conflict-audit',
+    name: 'Çelişki doğrulama taraması',
+    triggerType: 'conflict_detected',
+    intervalMinutes: 30,
+    targetDomain: 'tum_alanlar',
+    engine: 'yerel_hibrit',
+    agentPipeline: ['ana_ajan', 'dogrulama', 'test', 'merak'],
+    enabled: true,
+    maxDailyRuns: 6,
+    runsToday: 0,
+    lastOutcome: 'Hazır',
+    updatedAt: Date.now(),
+  },
+  {
+    id: 'rule-deep-research',
+    name: 'Periyodik derin araştırma',
+    triggerType: 'interval',
+    intervalMinutes: 60,
+    targetDomain: 'bilgisayar',
+    engine: 'gemini',
+    agentPipeline: ['ana_ajan', 'arastirma', 'ogrenme', 'dogrulama', 'hafiza'],
+    enabled: false,
+    maxDailyRuns: 8,
+    runsToday: 0,
+    lastOutcome: 'Etkinleştirildiğinde çalışır',
+    updatedAt: Date.now(),
+  },
+];
 
 type TabId = 'tasks' | 'results' | 'mind';
 
@@ -113,11 +166,28 @@ export default function App() {
   const [tasksMode, setTasksMode] = useState<'overview' | 'chat'>('overview');
   const [resultsSubTab, setResultsSubTab] = useState<ResultsCenterTab>('reports');
   const [runningTaskId, setRunningTaskId] = useState<string | null>(null);
+  const [runningRuleId, setRunningRuleId] = useState<string | null>(null);
   const [autoRunEnabled, setAutoRunEnabled] = useState<boolean>(false);
+  const [agentErrorNote, setAgentErrorNote] = useState<string | null>(null);
+  const [authUser, setAuthUser] = useState<User | null>(null);
+  const [authReady, setAuthReady] = useState<boolean>(false);
+  const [automationRules, setAutomationRules] = useState<AutomationRule[]>(() => {
+    try {
+      const raw = localStorage.getItem('koza_automation_rules');
+      if (raw) {
+        const parsed = JSON.parse(raw) as AutomationRule[];
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return DEFAULT_AUTOMATION_RULES;
+  });
   const [backendHealth, setBackendHealth] = useState<BackendHealthStatus>({
     connected: false,
     backgroundWorkerActive: false,
     modelAvailable: false,
+    geminiConfigured: false,
     modelLabel: 'Harici model bağlı değil (Statik/Tarayıcı modu)',
     dailyQueriesUsed: 0,
     dailyQueryLimit: 60,
@@ -163,10 +233,34 @@ export default function App() {
     void checkBackendStatus().then((status) => {
       if (!cancelled) setBackendHealth(status);
     });
+    const unsubscribeAuth = onAuthStateChanged(auth, (user) => {
+      setAuthUser(user);
+      setAuthReady(true);
+      if (user && user.emailVerified) {
+        void upsertUserProfile(user).catch(() => {});
+        void loadCloudAutomationRules(user.uid)
+          .then((cloudRules) => {
+            if (!cancelled && cloudRules.length > 0) {
+              setAutomationRules(cloudRules);
+            }
+          })
+          .catch(() => {});
+      }
+    });
     return () => {
       cancelled = true;
+      unsubscribeAuth();
     };
   }, []);
+
+  // Keep automation rules persisted locally when signed out
+  useEffect(() => {
+    try {
+      localStorage.setItem('koza_automation_rules', JSON.stringify(automationRules));
+    } catch {
+      // ignore
+    }
+  }, [automationRules]);
 
   // Theme sync
   useEffect(() => {
@@ -351,12 +445,349 @@ export default function App() {
         const res = await orchestrateTaskStep(stateRef.current, taskId);
         stateRef.current = res.state;
         setState(res.state);
+        if (authUser?.emailVerified) {
+          const updated = (res.state.researchTasks || []).find((t) => t.id === taskId);
+          if (updated) {
+            void syncTaskToCloud(authUser.uid, updated).catch(() => {});
+            if (updated.extractedClaims && updated.extractedClaims.length > 0) {
+              void syncClaimsToCloud(authUser.uid, updated.id, updated.extractedClaims).catch(() => {});
+            }
+          }
+        }
       } finally {
         setRunningTaskId(null);
       }
     },
-    [runningTaskId],
+    [authUser, runningTaskId],
   );
+
+  // Real server-side Gemini Agent execution (Google Search grounding + function calling)
+  const handleRunGeminiTask = useCallback(
+    async (taskId: string) => {
+      if (runningTaskId) return;
+      const target = (stateRef.current.researchTasks || []).find((t) => t.id === taskId);
+      if (!target) return;
+      setAgentErrorNote(null);
+      setRunningTaskId(taskId);
+      setState((prev) => ({...prev, activeAgent: 'ana_ajan'}));
+      try {
+        const response = await fetch('/api/agent/execute', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({
+            topic: target.topic,
+            domain: target.domain || inferDomainForTopic(target.topic),
+            existingConcepts: Object.keys(stateRef.current.concepts).slice(0, 12),
+            existingConflicts: target.contradictions.slice(0, 5),
+          }),
+        });
+        const data = (await response.json()) as {
+          error?: string;
+          summary?: string;
+          sources?: WebSourceRecord[];
+          claims?: ExtractedClaim[];
+          contradictions?: string[];
+          followUpGoals?: Array<{topic: string; domain: KnowledgeDomainId; priority: number; reason: string}>;
+          steps?: Array<{agent: AgentRunRecord['agent']; action: string; outcome: string; ok: boolean; durationMs: number}>;
+          durationMs?: number;
+        };
+        if (!response.ok) {
+          setAgentErrorNote(data.error || 'Gemini ajan çalıştırması başarısız oldu.');
+          setState((prev) => ({...prev, activeAgent: null}));
+          return;
+        }
+
+        const now = Date.now();
+        const newSources = data.sources || [];
+        const newClaims = data.claims || [];
+        const newConflicts = data.contradictions || [];
+        const newGoals = data.followUpGoals || [];
+        const newRuns: AgentRunRecord[] = (data.steps || []).map((st, i) => ({
+          id: `gemrun-${now.toString(36)}-${i}`,
+          agent: st.agent,
+          taskId: target.id,
+          topic: target.topic,
+          action: st.action,
+          outcome: st.outcome,
+          ok: st.ok,
+          durationMs: st.durationMs,
+          timestamp: now,
+        }));
+
+        const updatedTask = {
+          ...target,
+          status: 'tamamlandi' as const,
+          activeAgent: 'ana_ajan' as const,
+          completedSubtopics: [...target.subtopics],
+          sources: [...target.sources, ...newSources.filter((s) => !target.sources.some((e) => e.url === s.url))],
+          extractedClaims: [...(target.extractedClaims || []), ...newClaims].slice(-36),
+          contradictions: Array.from(new Set([...target.contradictions, ...newConflicts])),
+          followUpQuestions: Array.from(
+            new Set([...target.followUpQuestions, ...newGoals.map((g) => `${g.topic} — ${g.reason}`)]),
+          ).slice(0, 6),
+          synthesizedSummary: data.summary || target.synthesizedSummary,
+          comprehensionDepth: (newSources.length > 0 ? 'derin_metin' : target.comprehensionDepth || 'yuzeysel') as
+            | 'yok'
+            | 'yuzeysel'
+            | 'derin_metin',
+          lastDurationMs: data.durationMs || 0,
+          errorMessage: undefined,
+          updatedAt: now,
+          lastStepAt: now,
+        };
+
+        const queuedFollowUps = newGoals
+          .filter(
+            (g) =>
+              !(stateRef.current.researchTasks || []).some(
+                (t) => t.topic.toLocaleLowerCase('tr-TR') === g.topic.toLocaleLowerCase('tr-TR'),
+              ),
+          )
+          .map((g) => {
+            const nt = createResearchTask(g.topic, 'koza_merak', g.priority, [
+              'wikipedia_tr',
+              'openalex',
+              'arxiv',
+              'crossref',
+              'wikipedia_en',
+            ]);
+            nt.domain = g.domain;
+            nt.pipelineSteps = buildInitialPipeline(g.topic);
+            nt.comprehensionDepth = 'yok';
+            return nt;
+          });
+
+        setState((prev) => {
+          const next: KozaMemoryState = {
+            ...prev,
+            researchTasks: [
+              ...queuedFollowUps,
+              ...(prev.researchTasks || []).map((t) => (t.id === taskId ? updatedTask : t)),
+            ],
+            agentRunHistory: [...(prev.agentRunHistory || []), ...newRuns].slice(-80),
+            activeAgent: null,
+            eventLog: [...(prev.eventLog || [])],
+            updatedAt: now,
+          };
+          appendEventLog(
+            next,
+            'info',
+            'GeminiAjan',
+            `"${target.topic}" gerçek Gemini ajan döngüsüyle tamamlandı (${newSources.length} kaynak, ${newClaims.length} iddia).`,
+          );
+          return next;
+        });
+
+        if (authUser?.emailVerified) {
+          void syncTaskToCloud(authUser.uid, updatedTask).catch(() => {});
+          if (newClaims.length > 0) {
+            void syncClaimsToCloud(authUser.uid, updatedTask.id, newClaims).catch(() => {});
+          }
+          void logCloudAgentRun(authUser.uid, {
+            id: `ar-${now.toString(36)}`,
+            taskId: updatedTask.id,
+            agent: 'ana_ajan',
+            mode: 'gemini',
+            topic: updatedTask.topic,
+            action: 'Gerçek Gemini ajan çalıştırması',
+            outcome: `${newSources.length} kaynak, ${newClaims.length} iddia, ${queuedFollowUps.length} yeni hedef`,
+            ok: true,
+            durationMs: data.durationMs || 0,
+            citationCount: newSources.length,
+          }).catch(() => {});
+        }
+      } catch (err) {
+        setAgentErrorNote(err instanceof Error ? err.message : 'Sunucu ajan bağlantısı başarısız.');
+        setState((prev) => ({...prev, activeAgent: null}));
+      } finally {
+        setRunningTaskId(null);
+      }
+    },
+    [authUser, runningTaskId],
+  );
+
+  const handlePlanGeminiGoals = useCallback(async () => {
+    setAgentErrorNote(null);
+    try {
+      const response = await fetch('/api/agent/plan', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({
+          count: 5,
+          useGemini: true,
+          existingTopics: (stateRef.current.researchTasks || []).map((t) => t.topic).slice(0, 20),
+          weakConcepts: Object.values(stateRef.current.concepts)
+            .sort((a, b) => a.confidence - b.confidence)
+            .slice(0, 10)
+            .map((c) => c.label),
+        }),
+      });
+      const data = (await response.json()) as {
+        error?: string;
+        goals?: Array<{topic: string; domain: KnowledgeDomainId; priority: number; reason: string}>;
+      };
+      if (!response.ok || !data.goals) {
+        setAgentErrorNote(data.error || 'Gemini planlama hatası.');
+        return;
+      }
+      const created = data.goals.map((g) => {
+        const nt = createResearchTask(g.topic, 'koza_merak', g.priority, [
+          'wikipedia_tr',
+          'openalex',
+          'arxiv',
+          'crossref',
+          'wikipedia_en',
+        ]);
+        nt.domain = g.domain;
+        nt.pipelineSteps = buildInitialPipeline(g.topic);
+        nt.comprehensionDepth = 'yok';
+        return nt;
+      });
+      setState((prev) => ({
+        ...prev,
+        researchTasks: [...created, ...(prev.researchTasks || [])],
+        updatedAt: Date.now(),
+      }));
+      if (authUser?.emailVerified) {
+        for (const nt of created) {
+          void syncTaskToCloud(authUser.uid, nt).catch(() => {});
+        }
+      }
+    } catch (err) {
+      setAgentErrorNote(err instanceof Error ? err.message : 'Planlama servisine ulaşılamadı.');
+    }
+  }, [authUser]);
+
+  // Automation rules CRUD + real execution
+  const handleCreateAutomationRule = useCallback(
+    (input: Omit<AutomationRule, 'id' | 'runsToday' | 'lastOutcome' | 'updatedAt'>) => {
+      const rule: AutomationRule = {
+        ...input,
+        id: `rule-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+        runsToday: 0,
+        lastOutcome: 'Hazır',
+        updatedAt: Date.now(),
+      };
+      setAutomationRules((prev) => [rule, ...prev]);
+      if (authUser?.emailVerified) {
+        void saveCloudAutomationRule(authUser.uid, rule, true).catch(() => {});
+      }
+    },
+    [authUser],
+  );
+
+  const handleToggleAutomationRule = useCallback(
+    (ruleId: string) => {
+      setAutomationRules((prev) =>
+        prev.map((r) => {
+          if (r.id !== ruleId) return r;
+          const updated = {...r, enabled: !r.enabled, updatedAt: Date.now()};
+          if (authUser?.emailVerified) {
+            void saveCloudAutomationRule(authUser.uid, updated, false).catch(() => {});
+          }
+          return updated;
+        }),
+      );
+    },
+    [authUser],
+  );
+
+  const handleDeleteAutomationRule = useCallback(
+    (ruleId: string) => {
+      setAutomationRules((prev) => prev.filter((r) => r.id !== ruleId));
+      if (authUser?.emailVerified) {
+        void deleteCloudAutomationRule(authUser.uid, ruleId).catch(() => {});
+      }
+    },
+    [authUser],
+  );
+
+  const handleRunAutomationRule = useCallback(
+    async (rule: AutomationRule) => {
+      if (runningRuleId) return;
+      setAgentErrorNote(null);
+      setRunningRuleId(rule.id);
+      try {
+        if (rule.engine === 'yerel_hibrit') {
+          const nextTask = getNextRunnableTask(stateRef.current);
+          if (!nextTask) {
+            const note = 'Kuyrukta bekleyen görev bulunamadı.';
+            setAutomationRules((prev) =>
+              prev.map((r) => (r.id === rule.id ? {...r, lastOutcome: note, updatedAt: Date.now()} : r)),
+            );
+            return;
+          }
+          await handleRunResearchStep(nextTask.id);
+          const updated: AutomationRule = {
+            ...rule,
+            runsToday: Math.min(rule.maxDailyRuns, rule.runsToday + 1),
+            lastOutcome: `Yerel hibrit yürütüldü: ${nextTask.topic}`,
+            updatedAt: Date.now(),
+          };
+          setAutomationRules((prev) => prev.map((r) => (r.id === rule.id ? updated : r)));
+          if (authUser?.emailVerified) {
+            void saveCloudAutomationRule(authUser.uid, updated, false).catch(() => {});
+          }
+          return;
+        }
+
+        const response = await fetch('/api/agent/automate', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({
+            engine: 'gemini',
+            ruleName: rule.name,
+            domain: rule.targetDomain === 'tum_alanlar' ? 'biyoloji' : rule.targetDomain,
+            agentPipeline: rule.agentPipeline,
+          }),
+        });
+        const data = (await response.json()) as {error?: string; result?: {topic: string; sources: WebSourceRecord[]; claims: ExtractedClaim[]; durationMs: number}};
+        if (!response.ok || !data.result) {
+          setAgentErrorNote(data.error || 'Otomasyon çalıştırması başarısız oldu.');
+          return;
+        }
+        const updated: AutomationRule = {
+          ...rule,
+          runsToday: Math.min(rule.maxDailyRuns, rule.runsToday + 1),
+          lastOutcome: `${data.result.topic} · ${data.result.sources.length} kaynak, ${data.result.claims.length} iddia`,
+          updatedAt: Date.now(),
+        };
+        setAutomationRules((prev) => prev.map((r) => (r.id === rule.id ? updated : r)));
+        if (authUser?.emailVerified) {
+          void saveCloudAutomationRule(authUser.uid, updated, false).catch(() => {});
+          void logCloudAgentRun(authUser.uid, {
+            id: `auto-${Date.now().toString(36)}`,
+            ruleId: rule.id,
+            agent: 'ana_ajan',
+            mode: 'gemini',
+            topic: data.result.topic,
+            action: rule.name,
+            outcome: updated.lastOutcome,
+            ok: true,
+            durationMs: data.result.durationMs,
+            citationCount: data.result.sources.length,
+          }).catch(() => {});
+        }
+      } catch (err) {
+        setAgentErrorNote(err instanceof Error ? err.message : 'Otomasyon çağrısı başarısız.');
+      } finally {
+        setRunningRuleId(null);
+      }
+    },
+    [authUser, handleRunResearchStep, runningRuleId],
+  );
+
+  const handleAuthToggle = useCallback(async () => {
+    try {
+      if (authUser) {
+        await signOutCurrentUser();
+      } else {
+        await signInWithGooglePopup();
+      }
+    } catch (err) {
+      setAgentErrorNote(err instanceof Error ? err.message : 'Giriş işlemi tamamlanamadı.');
+    }
+  }, [authUser]);
 
   const handleRunNextRunnable = useCallback(() => {
     if (runningTaskId) return;
@@ -674,7 +1105,18 @@ export default function App() {
             })}
           </nav>
 
-          <div className="shrink-0">
+          <div className="shrink-0 flex items-center gap-2">
+            {authReady && (
+              <button
+                type="button"
+                onClick={handleAuthToggle}
+                className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-md border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-[#38BDF8] transition-colors cursor-pointer whitespace-nowrap"
+                title={authUser ? `${authUser.displayName || 'Google hesabı'} bağlı (çıkış yap)` : 'Bulut senkronizasyonu için Google ile giriş yap'}
+              >
+                {authUser ? <LogOut className="w-3.5 h-3.5" /> : <LogIn className="w-3.5 h-3.5" />}
+                <span className="hidden sm:inline">{authUser ? 'Çıkış' : 'Giriş'}</span>
+              </button>
+            )}
             <PWAInstallButton
               compact
               onFallbackAction={handleQuickTrain}
@@ -703,6 +1145,15 @@ export default function App() {
             onBoostPriority={handleBoostResearchPriority}
             onRetryTask={handleRetryResearchTask}
             onDeleteTask={handleDeleteResearchTask}
+            onRunGeminiTask={handleRunGeminiTask}
+            onPlanGeminiGoals={handlePlanGeminiGoals}
+            agentErrorNote={agentErrorNote}
+            automationRules={automationRules}
+            runningRuleId={runningRuleId}
+            onCreateAutomationRule={handleCreateAutomationRule}
+            onToggleAutomationRule={handleToggleAutomationRule}
+            onRunAutomationRule={handleRunAutomationRule}
+            onDeleteAutomationRule={handleDeleteAutomationRule}
             onOpenResults={() => {
               setResultsSubTab('reports');
               setActiveTab('results');
@@ -772,7 +1223,7 @@ export default function App() {
 
       <footer className="hidden md:block border-t border-slate-200 dark:border-slate-800/80">
         <div className="max-w-[1400px] mx-auto px-6 py-3 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-          <span>Koza 4.5 · Çok ajanlı orkestrasyon · Yerel 5 katmanlı hafıza · Anahtarsız açık araştırma</span>
+          <span>Koza 5.0 · Gerçek ajan orkestrasyonu · Otomasyon · Supabase-paralel bulut şeması</span>
           <button
             type="button"
             onClick={() => setIsDark((d) => !d)}
