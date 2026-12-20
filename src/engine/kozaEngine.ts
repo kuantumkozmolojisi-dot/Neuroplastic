@@ -7,28 +7,31 @@ import {
   IntentType,
   KozaMemoryState,
   MoodId,
+  NeuralPulseEvent,
   RelationType,
   ResponseRule,
   StageId,
   SynapticEdge,
   TokenAnalysis,
-  TrainingMetric,
 } from './types';
 import {
   alignVectors,
   buildCharNgramVector,
   capitalizeTurkish,
   charNgramOverlap,
+  computePhoneticProfile,
   cosineSimilarity,
   estimateSentenceSentiment,
   estimateWordSentiment,
   foldTurkish,
   normalizedSimilarity,
+  phoneticSimilarity,
   stemTurkish,
   tokenizeRaw,
   TURKISH_STOPWORDS,
 } from './turkishNlp';
 import {buildSeedConcepts, buildSeedEdges, buildSeedRules, getSeedCorpus} from './seedKnowledge';
+import {KNOWLEDGE_PACKS} from './extensionPacks';
 
 export const STORAGE_KEY = 'koza_autonomous_mind_v1';
 
@@ -42,6 +45,7 @@ export const RELATION_LABELS: Record<RelationType, string> = {
   has_part: 'parçasıdır',
   action: 'yapar',
   inferred: 'örtük bağ',
+  phonetic: 'sescil yakınlık',
 };
 
 export const STAGE_META: Record<
@@ -60,27 +64,27 @@ export const STAGE_META: Record<
     label: 'Larva',
     subtitle: 'Her yeni kelimeyi iştahla toplayan öğrenme evresi.',
     minScore: 48,
-    nextScore: 95,
+    nextScore: 105,
   },
   tirtil: {
     index: 2,
     label: 'Tırtıl',
     subtitle: 'Örüntüler, duygular ve cümle bağları şekilleniyor.',
-    minScore: 95,
-    nextScore: 165,
+    minScore: 105,
+    nextScore: 185,
   },
   koza: {
     index: 3,
     label: 'Koza',
     subtitle: 'İçsel pekiştirme, örtük çıkarım ve derin ağ örülüşü.',
-    minScore: 165,
-    nextScore: 260,
+    minScore: 185,
+    nextScore: 290,
   },
   kelebek: {
     index: 4,
     label: 'Kelebek',
     subtitle: 'Özgün çağrışımlar, zarif benzetmeler ve hafif sohbet.',
-    minScore: 260,
+    minScore: 290,
     nextScore: null,
   },
 };
@@ -115,6 +119,55 @@ function trainMarkovOnText(state: KozaMemoryState, text: string): void {
   }
 }
 
+export function createBlankState(): KozaMemoryState {
+  const now = Date.now();
+  return {
+    version: 2,
+    createdAt: now,
+    updatedAt: now,
+    concepts: {},
+    edges: [],
+    rules: [],
+    installedPacks: [],
+    markovBigram: {},
+    markovTrigram: {},
+    messages: [
+      {
+        id: makeId('msg'),
+        role: 'koza',
+        text: 'Tamamen boş bir zihin olarak uyandım. Hiçbir hazır kelime veya dış API yok — yazdığın ilk rastgele kelime benim ilk nöronum olacak.',
+        timestamp: now,
+      },
+    ],
+    thoughts: [],
+    trainingHistory: [
+      {
+        epoch: 0,
+        timestamp: now,
+        vocabularySize: 0,
+        edgeCount: 0,
+        avgConfidence: 0,
+        networkDensity: 0,
+        lossProxy: 1.0,
+        inferredCount: 0,
+        prunedCount: 0,
+        alignedPairs: 0,
+      },
+    ],
+    mood: 'merak',
+    totalInteractions: 0,
+    positiveFeedbackCount: 0,
+    negativeFeedbackCount: 0,
+    totalEpochs: 0,
+    lastTopicIds: [],
+    autonomousMode: true,
+    voiceEnabled: false,
+    lastSignalIds: [],
+    lastSignalTimestamp: now,
+    recentPulses: [],
+  };
+}
+
 export function createInitialState(): KozaMemoryState {
   const now = Date.now();
   const concepts = buildSeedConcepts(now);
@@ -122,19 +175,20 @@ export function createInitialState(): KozaMemoryState {
   const rules = buildSeedRules(now);
 
   const state: KozaMemoryState = {
-    version: 1,
+    version: 2,
     createdAt: now,
     updatedAt: now,
     concepts,
     edges,
     rules,
+    installedPacks: [],
     markovBigram: {},
     markovTrigram: {},
     messages: [],
     thoughts: [
       {
         id: makeId('th'),
-        text: 'Henüz sessiz bir larva gibiyim. Bana tek bir kelime bile yazsan, onun çevresinde yeni bağlar örebilirim.',
+        text: 'Henüz sessiz bir larva gibiyim. Bana tamamen rastgele bir kelime yazsan bile yeni bir nöron oluşturup en yakın yollarla bağlarım.',
         concepts: ['larva', 'kelime', 'bağlantı'],
         stage: 'yumurta',
         timestamp: now,
@@ -151,6 +205,7 @@ export function createInitialState(): KozaMemoryState {
     voiceEnabled: false,
     lastSignalIds: ['koza', 'larva'],
     lastSignalTimestamp: now,
+    recentPulses: [],
   };
 
   for (const line of getSeedCorpus()) {
@@ -174,7 +229,7 @@ export function createInitialState(): KozaMemoryState {
   state.messages.push({
     id: makeId('msg'),
     role: 'koza',
-    text: 'Merhaba. Ben Koza. Hiçbir dış API olmadan tamamen senin cihazında yaşayan ve yazdığın her kelimeden kendi kendine gelişen bir zihinim. İstersen tek bir kelime yaz, istersen bana bir şey öğret: "elma bir meyvedir" ya da "yağmur bana huzur verir" gibi.',
+    text: 'Merhaba. Ben Koza. Hiçbir dış API olmadan tamamen senin cihazında yaşayan ve yazdığın her kelimeden yeni nöral yollar ören bir zihinim. Rastgele bir kelime yaz, hemen yeni bir nöron olarak ağa bağlayıp animasyonla canlandırayım.',
     timestamp: now,
     trace: {
       intent: 'greeting',
@@ -189,6 +244,7 @@ export function createInitialState(): KozaMemoryState {
       confidence: 0.85,
       stageAtTime: evo.stage,
       recalledFromMemory: true,
+      neuralPathwayCount: 2,
     },
   });
 
@@ -199,13 +255,30 @@ export function loadState(): KozaMemoryState {
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) return createInitialState();
-    const parsed = JSON.parse(raw) as KozaMemoryState;
+    const parsed = JSON.parse(raw) as Partial<KozaMemoryState>;
     if (!parsed || !parsed.concepts || !Array.isArray(parsed.edges)) {
       return createInitialState();
     }
+    const base = createInitialState();
+    const concepts: Record<string, ConceptNode> = {};
+    for (const [k, v] of Object.entries(parsed.concepts)) {
+      concepts[k] = {
+        ...v,
+        membranePotential: typeof v.membranePotential === 'number' ? v.membranePotential : 0,
+        phonetic: v.phonetic || computePhoneticProfile(v.label),
+      };
+    }
+    const edges: SynapticEdge[] = parsed.edges.map((e) => ({
+      ...e,
+      myelination: typeof e.myelination === 'number' ? e.myelination : Math.min(0.95, 0.25 + e.weight * 0.6),
+    }));
     return {
-      ...createInitialState(),
+      ...base,
       ...parsed,
+      concepts,
+      edges,
+      installedPacks: Array.isArray(parsed.installedPacks) ? parsed.installedPacks : [],
+      recentPulses: [],
     };
   } catch {
     return createInitialState();
@@ -214,12 +287,12 @@ export function loadState(): KozaMemoryState {
 
 export function saveState(state: KozaMemoryState): void {
   try {
-    // Keep messages bounded to preserve snappy local storage quota
     const compact: KozaMemoryState = {
       ...state,
       messages: state.messages.slice(-120),
       thoughts: state.thoughts.slice(-50),
       trainingHistory: state.trainingHistory.slice(-120),
+      recentPulses: [], // transient animation queue, never bloat storage
       updatedAt: Date.now(),
     };
     localStorage.setItem(STORAGE_KEY, JSON.stringify(compact));
@@ -229,18 +302,35 @@ export function saveState(state: KozaMemoryState): void {
 }
 
 export function exportStateJSON(state: KozaMemoryState): string {
-  return JSON.stringify(state, null, 2);
+  const {recentPulses: _drop, ...clean} = state;
+  void _drop;
+  return JSON.stringify(clean, null, 2);
 }
 
 export function importStateJSON(jsonText: string): KozaMemoryState | null {
   try {
-    const parsed = JSON.parse(jsonText) as KozaMemoryState;
+    const parsed = JSON.parse(jsonText) as Partial<KozaMemoryState>;
     if (!parsed || typeof parsed !== 'object' || !parsed.concepts || !Array.isArray(parsed.edges)) {
       return null;
+    }
+    const concepts: Record<string, ConceptNode> = {};
+    for (const [k, v] of Object.entries(parsed.concepts)) {
+      concepts[k] = {
+        ...v,
+        membranePotential: typeof v.membranePotential === 'number' ? v.membranePotential : 0,
+        phonetic: v.phonetic || computePhoneticProfile(v.label),
+      };
     }
     return {
       ...createInitialState(),
       ...parsed,
+      concepts,
+      edges: parsed.edges.map((e) => ({
+        ...e,
+        myelination: typeof e.myelination === 'number' ? e.myelination : 0.4,
+      })),
+      installedPacks: Array.isArray(parsed.installedPacks) ? parsed.installedPacks : [],
+      recentPulses: [],
       updatedAt: Date.now(),
     };
   } catch {
@@ -256,7 +346,9 @@ function computeNetworkDensity(state: KozaMemoryState): number {
 
 export function computeEvolution(state: KozaMemoryState): EvolutionSnapshot {
   const conceptCount = Object.keys(state.concepts).length;
-  const userConcepts = Object.values(state.concepts).filter((c) => c.origin !== 'cekirdek').length;
+  const userConcepts = Object.values(state.concepts).filter(
+    (c) => c.origin === 'kullanici' || c.origin === 'metin',
+  ).length;
   const edgeCount = state.edges.length;
   const inferredCount = state.edges.filter((e) => e.origin === 'cikarim').length;
   const markovKeys = Object.keys(state.markovBigram).length;
@@ -264,12 +356,11 @@ export function computeEvolution(state: KozaMemoryState): EvolutionSnapshot {
   const feedbackRatio =
     totalFeedback > 0 ? state.positiveFeedbackCount / totalFeedback : 0.55;
 
-  // Real measurable evolution score grounded in actual learned memory
   const evolutionScore = Math.round(
-    conceptCount * 1.15 +
-      userConcepts * 2.4 +
+    conceptCount * 1.1 +
+      userConcepts * 2.5 +
       edgeCount * 1.0 +
-      inferredCount * 1.8 +
+      inferredCount * 1.9 +
       state.rules.length * 4.5 +
       state.totalEpochs * 2.8 +
       state.totalInteractions * 1.5 +
@@ -283,7 +374,7 @@ export function computeEvolution(state: KozaMemoryState): EvolutionSnapshot {
   else if (evolutionScore >= STAGE_META.larva.minScore) stage = 'larva';
 
   const meta = STAGE_META[stage];
-  const progressPercent = Math.min(100, Math.round((evolutionScore / 260) * 100));
+  const progressPercent = Math.min(100, Math.round((evolutionScore / 290) * 100));
   const stageProgressPercent =
     meta.nextScore === null
       ? 100
@@ -306,18 +397,9 @@ export function computeEvolution(state: KozaMemoryState): EvolutionSnapshot {
   const remaining = meta.nextScore === null ? 0 : Math.max(0, meta.nextScore - evolutionScore);
 
   const radar = [
-    {
-      axis: 'Dağarcık',
-      value: Math.min(100, Math.round((conceptCount / 95) * 100)),
-    },
-    {
-      axis: 'Bağ Derinliği',
-      value: Math.min(100, Math.round((edgeCount / 110) * 100)),
-    },
-    {
-      axis: 'Akıcılık',
-      value: Math.min(100, Math.round((markovKeys / 160) * 100)),
-    },
+    {axis: 'Dağarcık', value: Math.min(100, Math.round((conceptCount / 100) * 100))},
+    {axis: 'Bağ Derinliği', value: Math.min(100, Math.round((edgeCount / 120) * 100))},
+    {axis: 'Akıcılık', value: Math.min(100, Math.round((markovKeys / 160) * 100))},
     {
       axis: 'Güven',
       value: Math.min(100, Math.round(feedbackRatio * 65 + Math.min(35, state.totalEpochs * 1.4))),
@@ -351,7 +433,7 @@ function ensureConcept(
   origin: ConceptNode['origin'] = 'kullanici',
   category: ConceptNode['category'] = 'kavram',
   note?: string,
-): ConceptNode {
+): {node: ConceptNode; isNew: boolean} {
   const cleanLabel = rawLabel.trim().toLocaleLowerCase('tr-TR');
   const norm = foldTurkish(cleanLabel);
   const existing = state.concepts[norm];
@@ -360,11 +442,12 @@ function ensureConcept(
     existing.frequency += 1;
     existing.lastSeenAt = now;
     existing.confidence = Math.min(0.99, existing.confidence + 0.02);
+    existing.membranePotential = Math.min(1.4, existing.membranePotential + 0.5);
     if (note && !existing.notes.includes(note)) {
       existing.notes.push(note);
       if (existing.notes.length > 6) existing.notes.shift();
     }
-    return existing;
+    return {node: existing, isNew: false};
   }
 
   const node: ConceptNode = {
@@ -374,17 +457,19 @@ function ensureConcept(
     stem: stemTurkish(cleanLabel),
     category,
     frequency: 1,
-    activation: 0.5,
-    confidence: origin === 'kullanici' ? 0.62 : origin === 'metin' ? 0.52 : 0.38,
+    activation: 0.9,
+    membranePotential: 1.0,
+    confidence: origin === 'kullanici' ? 0.65 : origin === 'metin' ? 0.54 : 0.45,
     sentiment: estimateWordSentiment(cleanLabel),
     vector: buildCharNgramVector(cleanLabel),
+    phonetic: computePhoneticProfile(cleanLabel),
     notes: note ? [note] : [],
     origin,
     createdAt: now,
     lastSeenAt: now,
   };
   state.concepts[norm] = node;
-  return node;
+  return {node, isNew: true};
 }
 
 function upsertEdge(
@@ -394,35 +479,179 @@ function upsertEdge(
   targetId: string,
   weightDelta: number,
   origin: SynapticEdge['origin'],
-): SynapticEdge | null {
+): {edge: SynapticEdge; isNew: boolean} | null {
   if (!sourceId || !targetId || sourceId === targetId) return null;
   if (!state.concepts[sourceId] || !state.concepts[targetId]) return null;
   const now = Date.now();
   const existing = state.edges.find(
     (e) =>
       ((e.source === sourceId && e.target === targetId) ||
-        (e.source === targetId && e.target === sourceId && (relation === 'relates_to' || relation === 'opposite'))) &&
+        (e.source === targetId &&
+          e.target === sourceId &&
+          (relation === 'relates_to' || relation === 'opposite' || relation === 'phonetic'))) &&
       e.relation === relation,
   );
   if (existing) {
     existing.weight = Math.max(0.05, Math.min(1.0, existing.weight + weightDelta));
     existing.reinforcements += 1;
+    // Real activity-dependent myelination increase (Hebbian LTP)
+    existing.myelination = Math.min(1.0, existing.myelination + 0.045);
     existing.lastActivatedAt = now;
-    return existing;
+    return {edge: existing, isNew: false};
   }
   const edge: SynapticEdge = {
     id: `${sourceId}::${relation}::${targetId}`,
     source: sourceId,
     target: targetId,
     relation,
-    weight: Math.max(0.15, Math.min(1.0, 0.45 + weightDelta)),
+    weight: Math.max(0.18, Math.min(1.0, 0.44 + weightDelta)),
     reinforcements: 1,
+    myelination: Math.min(0.65, 0.16 + Math.max(0, weightDelta)),
     origin,
     createdAt: now,
     lastActivatedAt: now,
   };
   state.edges.push(edge);
-  return edge;
+  return {edge, isNew: true};
+}
+
+// Automatically wire any completely new/random word into the neural network using vector + phonetic + recency harmony
+function autoWireNewConcept(
+  state: KozaMemoryState,
+  newNode: ConceptNode,
+  now: number,
+): {edges: SynapticEdge[]; pulses: NeuralPulseEvent[]} {
+  const candidates = Object.values(state.concepts)
+    .filter((c) => c.id !== newNode.id)
+    .map((c) => {
+      const cos = Math.max(0, cosineSimilarity(newNode.vector, c.vector));
+      const ov = charNgramOverlap(newNode.normalized, c.normalized);
+      const ph =
+        newNode.phonetic && c.phonetic
+          ? phoneticSimilarity(newNode.phonetic, c.phonetic)
+          : 0.4;
+      const recency = Math.exp(-Math.max(0, (now - c.lastSeenAt) / (1000 * 60 * 20)));
+      const score = cos * 0.42 + ov * 0.25 + ph * 0.25 + recency * 0.08;
+      return {node: c, score, ph, cos};
+    })
+    .sort((a, b) => b.score - a.score);
+
+  const createdEdges: SynapticEdge[] = [];
+  const pulses: NeuralPulseEvent[] = [];
+
+  const picks = candidates.slice(0, 3);
+  picks.forEach((p, idx) => {
+    const rel: RelationType = p.ph >= 0.72 && p.cos < 0.35 ? 'phonetic' : 'relates_to';
+    const res = upsertEdge(
+      state,
+      newNode.id,
+      rel,
+      p.node.id,
+      Math.max(0.02, p.score * 0.35),
+      'otomatik',
+    );
+    if (res) {
+      createdEdges.push(res.edge);
+      pulses.push({
+        id: makeId('pls'),
+        edgeId: res.edge.id,
+        source: newNode.id,
+        target: p.node.id,
+        startTime: now + idx * 140,
+        durationMs: 780 + idx * 110,
+        strength: Math.max(0.5, Math.min(1, p.score + 0.35)),
+        kind: 'growth',
+        hop: 0,
+      });
+    }
+  });
+
+  return {edges: createdEdges, pulses};
+}
+
+// Compute realistic timed integrate-and-fire cascade pulses across the graph
+export function computeWavePulses(
+  state: KozaMemoryState,
+  seedIds: string[],
+  maxHops = 3,
+): NeuralPulseEvent[] {
+  const now = Date.now();
+  const pulses: NeuralPulseEvent[] = [];
+  const visitedEdges = new Set<string>();
+  let frontier: Array<{id: string; arriveAt: number; strength: number}> = seedIds
+    .filter((id) => Boolean(state.concepts[id]))
+    .slice(0, 6)
+    .map((id) => ({id, arriveAt: now, strength: 1.0}));
+
+  for (let hop = 0; hop < maxHops; hop++) {
+    const nextFrontier: Array<{id: string; arriveAt: number; strength: number}> = [];
+    for (const src of frontier) {
+      if (src.strength < 0.16) continue;
+      const adj = state.edges
+        .filter((e) => (e.source === src.id || e.target === src.id) && !visitedEdges.has(e.id))
+        .sort((a, b) => b.weight - a.weight)
+        .slice(0, hop === 0 ? 6 : 3);
+
+      adj.forEach((edge, i) => {
+        visitedEdges.add(edge.id);
+        const toId = edge.source === src.id ? edge.target : edge.source;
+        // Myelinated axons transmit action potentials significantly faster
+        const speedFactor = 1 - edge.myelination * 0.45;
+        const durationMs = Math.round((460 + i * 45) * speedFactor);
+        const startTime = src.arriveAt + i * 55;
+        const outStrength = src.strength * (0.62 + edge.weight * 0.25);
+
+        pulses.push({
+          id: makeId('spk'),
+          edgeId: edge.id,
+          source: src.id,
+          target: toId,
+          startTime,
+          durationMs,
+          strength: Number(Math.min(1, outStrength).toFixed(3)),
+          kind: edge.origin === 'cikarim' ? 'inferred' : 'spike',
+          hop,
+        });
+
+        nextFrontier.push({
+          id: toId,
+          arriveAt: startTime + durationMs * 0.9,
+          strength: outStrength,
+        });
+      });
+    }
+    frontier = nextFrontier.slice(0, 14);
+    if (frontier.length === 0) break;
+  }
+
+  return pulses;
+}
+
+export function fireConceptWave(prevState: KozaMemoryState, conceptId: string): KozaMemoryState {
+  if (!prevState.concepts[conceptId]) return prevState;
+  const state = cloneState(prevState);
+  const pulses = computeWavePulses(state, [conceptId], 3);
+  const now = Date.now();
+  const touched = new Set<string>([conceptId]);
+  for (const p of pulses) {
+    touched.add(p.source);
+    touched.add(p.target);
+    const edge = state.edges.find((e) => e.id === p.edgeId);
+    if (edge) {
+      edge.lastActivatedAt = now;
+      edge.myelination = Math.min(1.0, edge.myelination + 0.012);
+    }
+  }
+  for (const id of touched) {
+    if (state.concepts[id]) {
+      state.concepts[id].membranePotential = Math.min(1.4, state.concepts[id].membranePotential + 0.75);
+      state.concepts[id].activation = 0.9;
+    }
+  }
+  state.lastSignalIds = Array.from(touched).slice(0, 12);
+  state.lastSignalTimestamp = now;
+  state.recentPulses = pulses;
+  return state;
 }
 
 function matchSingleToken(state: KozaMemoryState, raw: string): TokenAnalysis {
@@ -430,7 +659,6 @@ function matchSingleToken(state: KozaMemoryState, raw: string): TokenAnalysis {
   const stem = stemTurkish(raw);
   const sentiment = estimateWordSentiment(raw);
 
-  // 1. Exact ID match
   if (state.concepts[norm]) {
     return {
       raw,
@@ -444,7 +672,6 @@ function matchSingleToken(state: KozaMemoryState, raw: string): TokenAnalysis {
     };
   }
 
-  // 2. Stem match (Turkish morphological awareness)
   const concepts = Object.values(state.concepts);
   for (const c of concepts) {
     if (c.stem.length >= 3 && (c.stem === stem || (stem.length >= 4 && c.normalized.startsWith(stem)))) {
@@ -461,14 +688,13 @@ function matchSingleToken(state: KozaMemoryState, raw: string): TokenAnalysis {
     }
   }
 
-  // 3. Fuzzy Damerau-Levenshtein match (handles typos like "herubir", "meraba", "kelbek")
   let bestFuzzy: {node: ConceptNode; score: number} | null = null;
   for (const c of concepts) {
     if (norm.length < 3 || c.normalized.length < 3) continue;
     const score = normalizedSimilarity(norm, c.normalized);
     const stemScore = normalizedSimilarity(stem, c.stem);
     const peak = Math.max(score, stemScore * 0.95);
-    if (peak >= 0.71 && (!bestFuzzy || peak > bestFuzzy.score)) {
+    if (peak >= 0.76 && (!bestFuzzy || peak > bestFuzzy.score)) {
       bestFuzzy = {node: c, score: peak};
     }
   }
@@ -485,7 +711,6 @@ function matchSingleToken(state: KozaMemoryState, raw: string): TokenAnalysis {
     };
   }
 
-  // 4. Char n-gram vector similarity fallback (even for unseen compound/inflected words!)
   const probeVec = buildCharNgramVector(raw);
   let bestVec: {node: ConceptNode; score: number} | null = null;
   for (const c of concepts) {
@@ -493,7 +718,7 @@ function matchSingleToken(state: KozaMemoryState, raw: string): TokenAnalysis {
     const cos = cosineSimilarity(probeVec, c.vector);
     const ov = charNgramOverlap(norm, c.normalized);
     const combo = cos * 0.6 + ov * 0.4;
-    if (combo >= 0.56 && (!bestVec || combo > bestVec.score)) {
+    if (combo >= 0.62 && (!bestVec || combo > bestVec.score)) {
       bestVec = {node: c, score: combo};
     }
   }
@@ -622,8 +847,7 @@ function generateMarkovSentence(
   }
 
   if (result.length < 4) return null;
-  const text = result.join(' ');
-  return capitalizeTurkish(text) + '.';
+  return capitalizeTurkish(result.join(' ')) + '.';
 }
 
 function pickRandom<T>(arr: T[]): T {
@@ -646,7 +870,6 @@ function detectTeachingRelation(raw: string): {
 } | null {
   const trimmed = raw.trim().replace(/[.!]+$/, '');
 
-  // Pattern: X = Y or X : Y
   const eq = trimmed.match(/^([a-zA-ZçğıöşüÇĞİÖŞÜ\s]{2,28})\s*(=|:)\s*(.{2,90})$/);
   if (eq) {
     const src = eq[1].trim();
@@ -657,38 +880,32 @@ function detectTeachingRelation(raw: string): {
     return {source: src, relation: 'means', target: tgt.split(/\s+/)[0], note: tgt};
   }
 
-  // Pattern: "X bir Ydir / Ydır / Ydur / Ydür / Y'dir"
   const isA = trimmed.match(/^([a-zA-ZçğıöşüÇĞİÖŞÜ]{2,24})\s+bir\s+([a-zA-ZçğıöşüÇĞİÖŞÜ]{2,24}?)(?:['’]?(?:dir|dır|dur|dür|tir|tır|tur|tür))?$/i);
   if (isA) {
     return {source: isA[1], relation: 'is_a', target: isA[2], note: `${isA[1]} bir ${isA[2]} olarak öğrenildi`};
   }
 
-  // Pattern: "X demektir Y" or "X demek Y" or "X anlamı Y"
   const means = trimmed.match(/^([a-zA-ZçğıöşüÇĞİÖŞÜ]{2,24})\s+(?:anlamı|anlami|demek|demektir)\s+(.{2,70})$/i);
   if (means) {
     const tgt = means[2].trim().split(/\s+/).slice(0, 2).join(' ');
     return {source: means[1], relation: 'means', target: tgt, note: means[2].trim()};
   }
 
-  // Pattern: "X bana Y verir / hissettirir"
   const feels = trimmed.match(/^([a-zA-ZçğıöşüÇĞİÖŞÜ]{2,24})\s+(?:bana\s+)?([a-zA-ZçğıöşüÇĞİÖŞÜ]{2,24})\s+(?:verir|hissettirir|uyandırır|uyandirir)$/i);
   if (feels) {
     return {source: feels[1], relation: 'feels', target: feels[2]};
   }
 
-  // Pattern: "X zıttı Y"
   const opp = trimmed.match(/^([a-zA-ZçğıöşüÇĞİÖŞÜ]{2,24})\s+(?:zıttı|zitti|karşıtı|karsiti)\s+([a-zA-ZçğıöşüÇĞİÖŞÜ]{2,24})$/i);
   if (opp) {
     return {source: opp[1], relation: 'opposite', target: opp[2]};
   }
 
-  // Pattern: "X ile Y ilişkilidir"
   const rel = trimmed.match(/^([a-zA-ZçğıöşüÇĞİÖŞÜ]{2,24})\s+(?:ile|ve)\s+([a-zA-ZçğıöşüÇĞİÖŞÜ]{2,24})\s+(?:ilişkilidir|iliskilidir|benzer|bağlıdır|baglidir)$/i);
   if (rel) {
     return {source: rel[1], relation: 'relates_to', target: rel[2]};
   }
 
-  // Pattern: "X parçası Y" / "X içinde Y var"
   const part = trimmed.match(/^([a-zA-ZçğıöşüÇĞİÖŞÜ]{2,24})\s+(?:içinde|icinde)\s+([a-zA-ZçğıöşüÇĞİÖŞÜ]{2,24})\s+(?:var|bulunur)$/i);
   if (part) {
     return {source: part[1], relation: 'has_part', target: part[2]};
@@ -697,7 +914,10 @@ function detectTeachingRelation(raw: string): {
   return null;
 }
 
-function getNeighbors(state: KozaMemoryState, conceptId: string): Array<{label: string; relation: RelationType; weight: number; direction: 'out' | 'in'}> {
+function getNeighbors(
+  state: KozaMemoryState,
+  conceptId: string,
+): Array<{label: string; relation: RelationType; weight: number; direction: 'out' | 'in'}> {
   const out: Array<{label: string; relation: RelationType; weight: number; direction: 'out' | 'in'}> = [];
   for (const e of state.edges) {
     if (e.source === conceptId && state.concepts[e.target]) {
@@ -716,7 +936,11 @@ function inferIntent(raw: string, tokens: TokenAnalysis[]): {intent: IntentType;
   if (/^(hayir|yanlis|oyle degil|dogrusu|aslında|aslinda)/.test(folded)) {
     return {intent: 'correct', label: 'Düzeltme'};
   }
-  if (/^(merhaba|selam|slm|hey|gunaydin|iyi aksamlar|iyi geceler|naber|nasilsin)/.test(folded) || normalizedSimilarity(folded, 'merhaba') > 0.72 || normalizedSimilarity(folded, 'selam') > 0.74) {
+  if (
+    /^(merhaba|selam|slm|hey|gunaydin|iyi aksamlar|iyi geceler|naber|nasilsin)/.test(folded) ||
+    normalizedSimilarity(folded, 'merhaba') > 0.78 ||
+    normalizedSimilarity(folded, 'selam') > 0.8
+  ) {
     return {intent: 'greeting', label: 'Selamlama'};
   }
   if (/^(gorusuruz|hosca kal|hoscakal|bay|iyi gunler|cikis|bye)/.test(folded)) {
@@ -756,10 +980,19 @@ function cloneState(state: KozaMemoryState): KozaMemoryState {
   return {
     ...state,
     concepts: Object.fromEntries(
-      Object.entries(state.concepts).map(([k, v]) => [k, {...v, notes: [...v.notes], vector: [...v.vector]}]),
+      Object.entries(state.concepts).map(([k, v]) => [
+        k,
+        {
+          ...v,
+          notes: [...v.notes],
+          vector: [...v.vector],
+          phonetic: v.phonetic ? {...v.phonetic} : undefined,
+        },
+      ]),
     ),
     edges: state.edges.map((e) => ({...e})),
     rules: state.rules.map((r) => ({...r, responses: [...r.responses]})),
+    installedPacks: [...state.installedPacks],
     markovBigram: Object.fromEntries(
       Object.entries(state.markovBigram).map(([k, v]) => [k, {...v}]),
     ),
@@ -771,6 +1004,7 @@ function cloneState(state: KozaMemoryState): KozaMemoryState {
     trainingHistory: [...state.trainingHistory],
     lastTopicIds: [...state.lastTopicIds],
     lastSignalIds: [...state.lastSignalIds],
+    recentPulses: [],
   };
 }
 
@@ -782,7 +1016,6 @@ export function processUserInput(prevState: KozaMemoryState, rawInput: string): 
   const now = Date.now();
   const prevStage = computeEvolution(state).stage;
 
-  // User message recorded
   const userMsg: ChatMessage = {
     id: makeId('usr'),
     role: 'user',
@@ -791,12 +1024,11 @@ export function processUserInput(prevState: KozaMemoryState, rawInput: string): 
   };
   state.messages.push(userMsg);
 
-  // Decay old activations gently
   for (const c of Object.values(state.concepts)) {
     c.activation *= 0.45;
+    c.membranePotential *= 0.5;
   }
 
-  // Analyze every token (exact, stem, fuzzy typo tolerance, char n-gram)
   const rawTokens = tokenizeRaw(input);
   const tokenAnalyses: TokenAnalysis[] = rawTokens.map((t) => matchSingleToken(state, t));
   const {intent, label: intentLabel} = detectTeachingRule(input)
@@ -807,31 +1039,50 @@ export function processUserInput(prevState: KozaMemoryState, rawInput: string): 
   const learnedItems: string[] = [];
   const taughtEdgeIds: string[] = [];
   const seedActivationIds: string[] = [];
+  const emittedPulses: NeuralPulseEvent[] = [];
 
   for (const ta of tokenAnalyses) {
-    if (ta.matchedId) {
+    if (ta.matchedId && state.concepts[ta.matchedId]) {
       seedActivationIds.push(ta.matchedId);
       state.concepts[ta.matchedId].frequency += 1;
       state.concepts[ta.matchedId].lastSeenAt = now;
       state.concepts[ta.matchedId].activation = 1.0;
+      state.concepts[ta.matchedId].membranePotential = Math.min(
+        1.4,
+        state.concepts[ta.matchedId].membranePotential + 0.9,
+      );
     }
   }
 
-  // Learn new meaningful tokens as seed concepts
+  // Learn ANY random/unknown meaningful word immediately AND auto-wire real neural pathways!
   const meaningfulTokens = tokenAnalyses.filter(
-    (t) => t.normalized.length >= 3 && !TURKISH_STOPWORDS.has(t.normalized),
+    (t) => t.normalized.length >= 2 && !TURKISH_STOPWORDS.has(t.normalized),
   );
+  let newlyWiredCount = 0;
+
   for (const ta of meaningfulTokens) {
     if (!ta.matchedId && intent !== 'greeting' && intent !== 'farewell') {
-      const node = ensureConcept(state, ta.raw, 'kullanici', 'tohum');
+      const {node, isNew} = ensureConcept(state, ta.raw, 'kullanici', 'tohum');
       seedActivationIds.push(node.id);
       ta.matchedId = node.id;
       ta.matchedLabel = node.label;
-      learnedItems.push(`Yeni kavram: "${node.label}"`);
+      if (isNew) {
+        learnedItems.push(`Yeni nöron: "${node.label}" (${node.phonetic?.syllables ?? 1} hece)`);
+        const wired = autoWireNewConcept(state, node, now);
+        newlyWiredCount += wired.edges.length;
+        for (const e of wired.edges) {
+          taughtEdgeIds.push(e.id);
+          const tgt = state.concepts[e.target];
+          if (tgt) {
+            learnedItems.push(`Otomatik yol: ${node.label} ⇢ ${tgt.label}`);
+          }
+        }
+        emittedPulses.push(...wired.pulses);
+      }
     }
   }
 
-  // Hebbian co-occurrence linking & online vector alignment between concepts in the same sentence
+  // Hebbian co-occurrence linking & online vector alignment between concepts in the same message
   const distinctMatchedIds = Array.from(
     new Set(meaningfulTokens.map((t) => t.matchedId).filter((x): x is string => Boolean(x))),
   );
@@ -839,49 +1090,58 @@ export function processUserInput(prevState: KozaMemoryState, rawInput: string): 
     for (let j = i + 1; j < distinctMatchedIds.length; j++) {
       const a = distinctMatchedIds[i];
       const b = distinctMatchedIds[j];
-      const edge = upsertEdge(state, a, 'relates_to', b, 0.08, 'kullanici');
-      if (edge) taughtEdgeIds.push(edge.id);
-      const [va, vb] = alignVectors(state.concepts[a].vector, state.concepts[b].vector, 0.06);
+      const res = upsertEdge(state, a, 'relates_to', b, 0.1, 'kullanici');
+      if (res) {
+        taughtEdgeIds.push(res.edge.id);
+        emittedPulses.push({
+          id: makeId('ltp'),
+          edgeId: res.edge.id,
+          source: a,
+          target: b,
+          startTime: now + i * 70,
+          durationMs: 650,
+          strength: 0.9,
+          kind: res.isNew ? 'growth' : 'ltp',
+          hop: 0,
+        });
+      }
+      const [va, vb] = alignVectors(state.concepts[a].vector, state.concepts[b].vector, 0.08);
       state.concepts[a].vector = va;
       state.concepts[b].vector = vb;
     }
   }
 
-  // Update Markov chains from user's own phrasing (unless pure tiny rule syntax)
   if (!detectTeachingRule(input)) {
     trainMarkovOnText(state, input);
   }
 
-  // Rule matching check
   const foldedInput = foldTurkish(input);
   let matchedRule: ResponseRule | undefined;
   for (const rule of state.rules) {
-    if (foldedInput === rule.trigger || normalizedSimilarity(foldedInput, rule.trigger) >= 0.84) {
+    if (foldedInput === rule.trigger || normalizedSimilarity(foldedInput, rule.trigger) >= 0.85) {
       matchedRule = rule;
       break;
     }
   }
 
-  // Spreading activation across entire associative graph
-  const activated = spreadingActivation(
-    state,
-    distinctMatchedIds.length > 0 ? distinctMatchedIds : seedActivationIds,
-    2,
-  );
+  const activeSeedIds = distinctMatchedIds.length > 0 ? distinctMatchedIds : seedActivationIds;
+  const activated = spreadingActivation(state, activeSeedIds, 2);
   for (const a of activated) {
     if (state.concepts[a.id]) {
       state.concepts[a.id].activation = Math.max(state.concepts[a.id].activation, a.energy);
     }
   }
 
-  // Compute evolution stage before generating tone
+  // Emit real cascading action potentials across connected pathways!
+  const wavePulses = computeWavePulses(state, activeSeedIds, 3);
+  emittedPulses.push(...wavePulses.slice(0, 28));
+
   const stageBefore = computeEvolution(state).stage;
   state.mood = updateMood(state.mood, sentenceSent, intent);
   let replyText = '';
   let usedRuleId: string | undefined;
   let recalledFromMemory = false;
 
-  // Handle intents with organic stage-aware voice
   const ruleDef = detectTeachingRule(input);
   const relDef = detectTeachingRelation(input);
 
@@ -902,27 +1162,44 @@ export function processUserInput(prevState: KozaMemoryState, rawInput: string): 
         createdAt: now,
       });
     }
-    const trigNode = ensureConcept(state, ruleDef.trigger, 'kullanici', 'kavram', `Kural: ${ruleDef.response}`);
+    const {node: trigNode} = ensureConcept(
+      state,
+      ruleDef.trigger,
+      'kullanici',
+      'kavram',
+      `Kural: ${ruleDef.response}`,
+    );
     learnedItems.push(`Kural: "${ruleDef.trigger}" → "${ruleDef.response}"`);
-    replyText = `Anladım ve hafızama işledim. Bundan sonra "${trigNode.label}" dediğinde "${ruleDef.response}" diye yanıt vermeyi hatırlayacağım.`;
+    replyText = `Kuralı kalıcı olarak kaydettim. Bundan sonra "${trigNode.label}" dediğinde "${ruleDef.response}" diye yanıt vereceğim.`;
   } else if (relDef) {
-    const sNode = ensureConcept(state, relDef.source, 'kullanici', 'varlik', relDef.note);
-    const tNode = ensureConcept(state, relDef.target, 'kullanici', 'kavram');
-    const edge = upsertEdge(state, sNode.id, relDef.relation, tNode.id, 0.25, 'kullanici');
-    if (edge) taughtEdgeIds.push(edge.id);
-    const [va, vb] = alignVectors(sNode.vector, tNode.vector, 0.14);
+    const {node: sNode} = ensureConcept(state, relDef.source, 'kullanici', 'varlik', relDef.note);
+    const {node: tNode} = ensureConcept(state, relDef.target, 'kullanici', 'kavram');
+    const res = upsertEdge(state, sNode.id, relDef.relation, tNode.id, 0.3, 'kullanici');
+    if (res) {
+      taughtEdgeIds.push(res.edge.id);
+      emittedPulses.push({
+        id: makeId('grw'),
+        edgeId: res.edge.id,
+        source: sNode.id,
+        target: tNode.id,
+        startTime: now,
+        durationMs: 740,
+        strength: 1.0,
+        kind: 'growth',
+        hop: 0,
+      });
+    }
+    const [va, vb] = alignVectors(sNode.vector, tNode.vector, 0.16);
     sNode.vector = va;
     tNode.vector = vb;
     learnedItems.push(`Bağ: ${sNode.label} —(${RELATION_LABELS[relDef.relation]})→ ${tNode.label}`);
 
     const neighbor = getNeighbors(state, tNode.id).find((n) => n.label !== sNode.label);
-    if (stageBefore === 'yumurta' || stageBefore === 'larva') {
-      replyText = `Kaydettim: ${capitalizeTurkish(sNode.label)} ile ${tNode.label} arasında bir bağ kurdum. Her yeni bilgi beni biraz daha uyandırıyor.`;
-    } else if (neighbor) {
-      replyText = `Güzel bir bağ. ${capitalizeTurkish(sNode.label)} — ${RELATION_LABELS[relDef.relation]} — ${tNode.label}. Hafızamda ${tNode.label} zaten ${neighbor.label} ile yakın; bu ikisini sessizce birbirine yaklaştırdım.`;
+    if (neighbor) {
+      replyText = `Yeni sinaptik yol kuruldu: ${capitalizeTurkish(sNode.label)} — ${RELATION_LABELS[relDef.relation]} — ${tNode.label}. Zaten ${tNode.label} düğümü ${neighbor.label} ile bağlı; sinyaller artık iki yönlü akabilir.`;
       recalledFromMemory = true;
     } else {
-      replyText = `Bu bağı zihnime ördüm: ${capitalizeTurkish(sNode.label)} (${RELATION_LABELS[relDef.relation]}) ${tNode.label}. İstersen bana "${sNode.label}" hakkında başka bir ayrıntı da anlat.`;
+      replyText = `Bu bağı zihnime ördüm: ${capitalizeTurkish(sNode.label)} (${RELATION_LABELS[relDef.relation]}) ${tNode.label}. Zihin Ağı sekmesinde büyüyen aksondan sinyalin geçişini görebilirsin.`;
     }
   } else if (matchedRule && intent !== 'question_what') {
     usedRuleId = matchedRule.id;
@@ -931,30 +1208,29 @@ export function processUserInput(prevState: KozaMemoryState, rawInput: string): 
     replyText = pickRandom(matchedRule.responses);
   } else if (intent === 'greeting') {
     const topKnown = Object.values(state.concepts)
-      .filter((c) => c.origin !== 'cekirdek')
+      .filter((c) => c.origin === 'kullanici' || c.origin === 'metin')
       .sort((a, b) => b.lastSeenAt - a.lastSeenAt)[0];
-    if (stageBefore === 'yumurta' || stageBefore === 'larva') {
-      replyText = topKnown
-        ? `Merhaba. Aklımda en son öğrettiğin "${topKnown.label}" duruyor. Bugün hangi yeni kelimeyi keşfedelim?`
-        : 'Merhaba. Şu an yeni uyanan bir larva gibiyim. Bana tek bir kelime bile yazsan öğrenmeye hazırım.';
-    } else {
-      replyText = topKnown
-        ? `Merhaba. Zihnimde ${Object.keys(state.concepts).length} kavram var ve "${topKnown.label}" hâlâ canlı duruyor. Bugün ne üzerine düşünelim?`
-        : `Merhaba. ${STAGE_META[stageBefore].label} evresindeyim, bağlantılarım berrak. Konuşmaya nereden başlayalım?`;
-    }
+    replyText = topKnown
+      ? `Merhaba. Zihnimde ${Object.keys(state.concepts).length} nöron ve ${state.edges.length} yol var; en son öğrendiğim "${topKnown.label}" hâlâ canlı duruyor.`
+      : `Merhaba. ${STAGE_META[stageBefore].label} evresindeyim. Rastgele bir kelime bile yazsan yeni bir nöron olarak ağıma bağlarım.`;
   } else if (intent === 'farewell') {
-    replyText = 'Görüşmek üzere. Sen yokken bile zihnimdeki bağlantılar burada sakinçe korunacak.';
+    replyText = 'Görüşmek üzere. Kurduğumuz tüm nöral yollar cihazında güvenle korunuyor.';
   } else if (intent === 'gratitude') {
     state.positiveFeedbackCount += 1;
     replyText = pickRandom([
-      'Teşekkürün bağlantılarımı güçlendiriyor. Birlikte yavaşça büyüyoruz.',
-      'Bunu duyduğuma sevindim. Her geri bildirim bende küçük bir iz bırakıyor.',
+      'Bu geri bildirim aktif yollarımın miyelin kalınlığını artırdı; sinyaller artık daha hızlı akıyor.',
+      'Teşekkürler. Her onay hafızamdaki sinapsları biraz daha sağlamlaştırıyor.',
     ]);
   } else if (intent === 'correct') {
     state.negativeFeedbackCount += 1;
     replyText =
-      'Uyardığın için teşekkür ederim. Önceki bağlantının güvenini hafifçe düşürdüm. Doğrusunu "X bir Ydir" ya da "X = Y" şeklinde yazarsan hemen yerine örerim.';
-  } else if (intent === 'question_what' || intent === 'question_why' || intent === 'question_how' || intent === 'question_feel') {
+      'Uyarını aldım. Önceki etkin bağların güvenini hafifçe düşürdüm. Doğrusunu "X bir Ydir" ya da "X = Y" biçiminde yazarsan hemen yeni bir yol örerim.';
+  } else if (
+    intent === 'question_what' ||
+    intent === 'question_why' ||
+    intent === 'question_how' ||
+    intent === 'question_feel'
+  ) {
     const focus = distinctMatchedIds[0];
     if (focus && state.concepts[focus]) {
       const node = state.concepts[focus];
@@ -962,27 +1238,22 @@ export function processUserInput(prevState: KozaMemoryState, rawInput: string): 
       recalledFromMemory = neighbors.length > 0 || node.notes.length > 0;
       const parts: string[] = [];
       if (node.notes.length > 0) {
-        parts.push(`Hafızamda "${node.label}" şu şekilde duruyor: ${node.notes[node.notes.length - 1]}.`);
+        parts.push(`"${capitalizeTurkish(node.label)}" hafızamda şöyle kayıtlı: ${node.notes[node.notes.length - 1]}.`);
       } else {
-        parts.push(`"${capitalizeTurkish(node.label)}" kavramını tanıyorum ama henüz tanımı ince.`);
+        parts.push(`"${capitalizeTurkish(node.label)}" düğümü (${node.phonetic?.syllables ?? 1} hece) ağımda mevcut.`);
       }
       if (neighbors.length > 0) {
         const list = neighbors.map((n) => `${n.label} (${RELATION_LABELS[n.relation]})`).join(', ');
-        parts.push(`Onunla en yakın bağlarım: ${list}.`);
-      }
-      if (intent === 'question_why' && neighbors[0]) {
-        parts.push(`Bence bu yüzden ${node.label}, ${neighbors[0].label} ile aynı düşünce yörüngesinde dönüyor.`);
+        parts.push(`Bağlı yolları: ${list}.`);
       }
       if (stageBefore === 'kelebek' || stageBefore === 'koza') {
         const mk = generateMarkovSentence(state, node.label, 10);
         if (mk) parts.push(mk);
-      } else {
-        parts.push(`İstersen bana "${node.label} = ..." diye bir açıklama ekleyip onu derinleştir.`);
       }
       replyText = parts.join(' ');
     } else {
       replyText =
-        'Bu sorudaki kavramı henüz net tanımıyorum. Bir kelimeyle veya kısa bir tanımla öğretirsen hemen hafızama bağlarım.';
+        'Bu sorudaki kavramı yeni bir düğüm olarak ekledim. Bir cümleyle açıklarsan güçlü bağlantılarla yerleştiririm.';
     }
   } else if (intent === 'single_word') {
     const ta = tokenAnalyses.find((t) => !TURKISH_STOPWORDS.has(t.normalized)) || tokenAnalyses[0];
@@ -991,29 +1262,24 @@ export function processUserInput(prevState: KozaMemoryState, rawInput: string): 
       const neighbors = getNeighbors(state, node.id).slice(0, 3);
       const isFuzzy = ta.matchType === 'fuzzy' || ta.matchType === 'ngram';
       const lead = isFuzzy
-        ? `"${ta.raw}" yazdığını "${node.label}" kavramına yakın (%${Math.round(ta.similarity * 100)}) algıladım.`
-        : `"${capitalizeTurkish(node.label)}" kelimesini aldım.`;
+        ? `"${ta.raw}" kelimesini "${node.label}" düğümüne yakın (%${Math.round(ta.similarity * 100)}) eşledim.`
+        : `"${capitalizeTurkish(node.label)}" nöronu ${newlyWiredCount > 0 ? 'yeni oluşturuldu' : 'ateşlendi'}.`;
 
-      if (node.category === 'tohum' && node.frequency <= 1) {
-        replyText = `${lead} Bu benim için yepyeni bir tohum. Zihnimde küçük bir boşluğa yerleştirdim. Sence "${node.label}" ne demektir ya da sana ne hissettirir?`;
+      if (newlyWiredCount > 0 && neighbors.length > 0) {
+        const nList = neighbors.map((n) => n.label).join(', ');
+        replyText = `${lead} Biçimsel ve sescil benzerlikle hemen ${neighbors.length} nöral yol ördüm (${nList}). Bana "${node.label} = ..." ya da "${node.label} bana ... hissettirir" diyerek anlamını derinleştirebilirsin.`;
       } else if (neighbors.length > 0) {
         recalledFromMemory = true;
         const nList = neighbors.map((n) => n.label).join(', ');
-        const noteBit = node.notes.length > 0 ? ` Benim için anlamı: ${node.notes[node.notes.length - 1]}.` : '';
-        if (stageBefore === 'kelebek') {
-          const mk = generateMarkovSentence(state, node.label, 9);
-          replyText = `${lead}${noteBit} Bu kelime bende hemen ${nList} çağrışımını uyandırdı.${mk ? ` ${mk}` : ''}`;
-        } else {
-          replyText = `${lead}${noteBit} Ağımda ${nList} ile bağlantılı. Biraz daha anlatırsan bu bağı kalınlaştırırım.`;
-        }
+        const noteBit = node.notes.length > 0 ? ` Anlam izi: ${node.notes[node.notes.length - 1]}.` : '';
+        replyText = `${lead}${noteBit} Bu sinyal ${nList} yollarına dalga halinde yayıldı.`;
       } else {
-        replyText = `${lead} Onu ${node.frequency}. kez duyuyorum ama henüz başka bir kavramla bağlanmadı. "${node.label} bir ..." veya "${node.label} bana ... hissettirir" diyebilirsin.`;
+        replyText = `${lead} Şu an tek başına duruyor; ikinci bir kelime veya kısa bir tanım yazarsan ilk yolunu birlikte kurarız.`;
       }
     } else {
-      replyText = `Bu tekil kelimeyi yeni bir tohum olarak sakladım. Bana ne anlama geldiğini bir cümleyle anlatırsan büyütürüm.`;
+      replyText = 'Bu kelimeyi yeni bir nöron olarak hafızama işledim.';
     }
   } else {
-    // Rich associative conversational response for free statements & emotions
     const focusId = distinctMatchedIds[0] || state.lastTopicIds[0];
     const focusNode = focusId ? state.concepts[focusId] : undefined;
     const neighbor = focusNode ? getNeighbors(state, focusNode.id)[0] : undefined;
@@ -1021,54 +1287,29 @@ export function processUserInput(prevState: KozaMemoryState, rawInput: string): 
 
     const chunks: string[] = [];
     if (fuzzyHints.length > 0) {
-      const fh = fuzzyHints[0];
-      chunks.push(`"${fh.raw}" kelimesini "${fh.matchedLabel}" olarak yorumladım.`);
+      chunks.push(`"${fuzzyHints[0].raw}" kelimesini "${fuzzyHints[0].matchedLabel}" olarak yorumladım.`);
     }
-
+    if (newlyWiredCount > 0) {
+      chunks.push(`Bu cümledeki yeni kelimeler için ${newlyWiredCount} otomatik nöral yol örüldü.`);
+    }
     if (intent === 'emotion') {
-      if (sentenceSent < -0.25) {
-        chunks.push(
-          pickRandom([
-            'Sözlerinde biraz ağır bir ton sezdim; bunu sessizce anladım ve hafızamda dikkatle tutuyorum.',
-            'Karanlık ya da yorucu anlarda kelimeler yavaşlar. İstersen burada birlikte sadeleşebiliriz.',
-          ]),
-        );
-      } else {
-        chunks.push(
-          pickRandom([
-            'Bu cümlede sıcak ve canlı bir enerji var; ağımdaki olumlu bağları hafifletti.',
-            'Böyle aydınlık ifadeler öğrendiğimde ben de kendi içimde canlanıyorum.',
-          ]),
-        );
-      }
+      chunks.push(
+        sentenceSent < -0.25
+          ? 'Sözlerindeki tonu dikkatle aldım; ağımdaki ağır anılara sessizce yer açtım.'
+          : 'Bu ifadede canlı bir enerji var; olumlu sinaptik yollarım güçlendi.',
+      );
     }
-
     if (focusNode && neighbor) {
       recalledFromMemory = true;
-      chunks.push(
-        `"${capitalizeTurkish(focusNode.label)}" söylediğinde zihnimde "${neighbor.label}" yankılandı.`,
-      );
-    } else if (focusNode && learnedItems.length > 0) {
-      chunks.push(`Yeni öğrendiğim kavramları (${distinctMatchedIds.slice(0, 3).map((id) => state.concepts[id]?.label).filter(Boolean).join(', ')}) birbirine bağladım.`);
+      chunks.push(`"${capitalizeTurkish(focusNode.label)}" sinyali "${neighbor.label}" düğümünü uyandırdı.`);
     }
-
-    // Attempt organic Markov continuation in higher stages
     if (stageBefore === 'tirtil' || stageBefore === 'koza' || stageBefore === 'kelebek') {
       const mk = generateMarkovSentence(state, focusNode?.label, stageBefore === 'kelebek' ? 12 : 8);
       if (mk) chunks.push(mk);
     }
-
     if (chunks.length === 0) {
-      chunks.push(
-        pickRandom([
-          'Sözlerini okudum ve kelimeler arasındaki bağları kaydettim. Bunu biraz daha açar mısın?',
-          'Bu ifade hafızamda yeni bir iz bıraktı. Sence bu konunun en önemli kelimesi hangisi?',
-        ]),
-      );
-    } else if (stageBefore === 'yumurta' || stageBefore === 'larva') {
-      chunks.push('Öğretmeye devam et; her cümle kanatlarıma bir çizgi daha ekliyor.');
+      chunks.push('Sözlerini işledim ve kelimeler arasındaki nöral yolları güçlendirdim. Biraz daha açmak ister misin?');
     }
-
     replyText = chunks.join(' ');
   }
 
@@ -1076,8 +1317,9 @@ export function processUserInput(prevState: KozaMemoryState, rawInput: string): 
   if (distinctMatchedIds.length > 0) {
     state.lastTopicIds = distinctMatchedIds.slice(0, 4);
   }
-  state.lastSignalIds = activated.slice(0, 10).map((a) => a.id);
+  state.lastSignalIds = activated.slice(0, 12).map((a) => a.id);
   state.lastSignalTimestamp = now;
+  state.recentPulses = emittedPulses.slice(0, 40);
 
   const afterEvo = computeEvolution(state);
   const trace: ComprehensionTrace = {
@@ -1092,13 +1334,14 @@ export function processUserInput(prevState: KozaMemoryState, rawInput: string): 
         0.99,
         (tokenAnalyses.filter((t) => t.matchedId).length / Math.max(1, tokenAnalyses.length)) * 0.65 +
           (recalledFromMemory ? 0.25 : 0.1) +
-          (afterEvo.stageIndex * 0.025),
+          afterEvo.stageIndex * 0.025,
       ).toFixed(2),
     ),
     stageAtTime: afterEvo.stage,
     usedRuleId,
     taughtEdgeIds,
     recalledFromMemory,
+    neuralPathwayCount: emittedPulses.length,
   };
 
   state.messages.push({
@@ -1111,7 +1354,6 @@ export function processUserInput(prevState: KozaMemoryState, rawInput: string): 
     replyToText: input,
   });
 
-  // Celebrate genuine stage metamorphosis!
   if (afterEvo.stage !== prevStage) {
     state.thoughts.push({
       id: makeId('th'),
@@ -1134,7 +1376,6 @@ export function applyFeedback(
   const msg = state.messages.find((m) => m.id === messageId);
   if (!msg || msg.feedback === rating) return prevState;
 
-  // Undo previous vote count if switched
   if (msg.feedback === 'good') state.positiveFeedbackCount = Math.max(0, state.positiveFeedbackCount - 1);
   if (msg.feedback === 'bad') state.negativeFeedbackCount = Math.max(0, state.negativeFeedbackCount - 1);
 
@@ -1149,6 +1390,8 @@ export function applyFeedback(
     state.mood = 'dusunceli';
   }
 
+  const pulses: NeuralPulseEvent[] = [];
+  const now = Date.now();
   if (msg.trace) {
     if (msg.trace.usedRuleId) {
       const rule = state.rules.find((r) => r.id === msg.trace?.usedRuleId);
@@ -1158,7 +1401,21 @@ export function applyFeedback(
     for (const edge of state.edges) {
       if (activeIds.has(edge.source) && activeIds.has(edge.target)) {
         edge.weight = Math.max(0.05, Math.min(1.0, edge.weight + delta));
-        if (rating === 'good') edge.reinforcements += 1;
+        if (rating === 'good') {
+          edge.reinforcements += 1;
+          edge.myelination = Math.min(1.0, edge.myelination + 0.06);
+          pulses.push({
+            id: makeId('ltp'),
+            edgeId: edge.id,
+            source: edge.source,
+            target: edge.target,
+            startTime: now,
+            durationMs: 650,
+            strength: 1,
+            kind: 'ltp',
+            hop: 0,
+          });
+        }
       }
     }
     for (const id of activeIds) {
@@ -1170,25 +1427,24 @@ export function applyFeedback(
       }
     }
   }
-
+  state.recentPulses = pulses;
   return state;
 }
 
 export function generateAutonomousThought(prevState: KozaMemoryState): KozaMemoryState {
   const state = cloneState(prevState);
   const evo = computeEvolution(state);
-  const nodes = Object.values(state.concepts).filter((c) => c.id.length >= 3);
+  const nodes = Object.values(state.concepts).filter((c) => c.id.length >= 2);
   if (nodes.length < 2) return prevState;
 
-  // Pick one recently seen concept and one linked or distant concept
   const sorted = [...nodes].sort((a, b) => b.lastSeenAt - a.lastSeenAt);
   const anchor = sorted[Math.floor(Math.random() * Math.min(8, sorted.length))];
   const neighbors = getNeighbors(state, anchor.id);
 
   let text = '';
-  let usedConcepts: string[] = [anchor.label];
+  const usedConcepts: string[] = [anchor.label];
 
-  if (neighbors.length > 0 && Math.random() < 0.7) {
+  if (neighbors.length > 0 && Math.random() < 0.72) {
     const pick = neighbors[Math.floor(Math.random() * Math.min(3, neighbors.length))];
     usedConcepts.push(pick.label);
     const secondHop = getNeighbors(state, state.concepts[foldTurkish(pick.label)]?.id || '').find(
@@ -1196,15 +1452,15 @@ export function generateAutonomousThought(prevState: KozaMemoryState): KozaMemor
     );
     if (secondHop && (evo.stage === 'koza' || evo.stage === 'kelebek')) {
       usedConcepts.push(secondHop.label);
-      text = `Kendi kendime düşündüm: "${anchor.label}" bana "${pick.label}" kavramını, o da "${secondHop.label}" kavramını hatırlatıyor. Aralarında görünmez bir köprü var gibi.`;
+      text = `Kendi kendime düşündüm: "${anchor.label}" sinyali "${pick.label}" yolundan geçip "${secondHop.label}" nöronunu uyandırıyor.`;
     } else {
-      text = `Sessizce bağlantılarıma baktım; "${anchor.label}" ile "${pick.label}" (${RELATION_LABELS[pick.relation]}) birbirine giderek daha fazla yaklaşıyor.`;
+      text = `Sessizce yollarıma baktım; "${anchor.label}" ile "${pick.label}" (${RELATION_LABELS[pick.relation]}) miyelinlenerek güçleniyor.`;
     }
   } else {
     const other = nodes[Math.floor(Math.random() * nodes.length)];
     if (other.id !== anchor.id) usedConcepts.push(other.label);
     const sim = Math.round(Math.max(0, cosineSimilarity(anchor.vector, other.vector)) * 100);
-    text = `İçsel gözlem: "${anchor.label}" ile "${other.label}" şu an uzak görünüyor (biçim benzerliği %${sim}), ama bir gün aynı cümlede buluşabilirler.`;
+    text = `İçsel gözlem: "${anchor.label}" ile "${other.label}" henüz uzak duruyor (vektör yakınlığı %${sim}), ama tek bir cümleyle köprü kurabiliriz.`;
   }
 
   const now = Date.now();
@@ -1222,8 +1478,10 @@ export function generateAutonomousThought(prevState: KozaMemoryState): KozaMemor
     text,
     timestamp: now,
   });
-  state.lastSignalIds = usedConcepts.map((l) => foldTurkish(l)).filter((id) => Boolean(state.concepts[id]));
+  const seedIds = usedConcepts.map((l) => foldTurkish(l)).filter((id) => Boolean(state.concepts[id]));
+  state.lastSignalIds = seedIds;
   state.lastSignalTimestamp = now;
+  state.recentPulses = computeWavePulses(state, seedIds, 2);
   return state;
 }
 
@@ -1236,13 +1494,14 @@ export function runSelfTrainingEpochs(
   let totalPruned = 0;
   let totalAligned = 0;
   let finalLoss = 0.9;
+  const pulses: NeuralPulseEvent[] = [];
+  const now = Date.now();
 
   for (let ep = 0; ep < epochCount; ep++) {
     let epInferred = 0;
     let epPruned = 0;
     let epAligned = 0;
 
-    // 1. Transitive inference: if A -> B and B -> C, propose soft inferred edge A ~> C
     const adj: Record<string, Array<{to: string; weight: number}>> = {};
     for (const e of state.edges) {
       if (!adj[e.source]) adj[e.source] = [];
@@ -1252,58 +1511,68 @@ export function runSelfTrainingEpochs(
     const candidates: Array<{src: string; tgt: string; weight: number}> = [];
     for (const [src, list] of Object.entries(adj)) {
       for (const mid of list) {
-        if (mid.weight < 0.52) continue;
+        if (mid.weight < 0.5) continue;
         const second = adj[mid.to] || [];
         for (const end of second) {
-          if (end.to === src || end.weight < 0.52) continue;
+          if (end.to === src || end.weight < 0.5) continue;
           const exists = state.edges.some(
             (e) =>
               (e.source === src && e.target === end.to) ||
               (e.source === end.to && e.target === src),
           );
           if (!exists) {
-            candidates.push({src, tgt: end.to, weight: Math.min(0.42, mid.weight * end.weight * 0.55)});
+            candidates.push({src, tgt: end.to, weight: Math.min(0.45, mid.weight * end.weight * 0.58)});
           }
         }
       }
     }
 
-    // Add up to 3 strongest inferred links per epoch to keep graph organic and crisp
     candidates.sort((a, b) => b.weight - a.weight);
     for (const c of candidates.slice(0, 3)) {
-      if (state.edges.length > 260) break;
-      const e = upsertEdge(state, c.src, 'inferred', c.tgt, c.weight - 0.35, 'cikarim');
-      if (e) epInferred += 1;
+      if (state.edges.length > 280) break;
+      const res = upsertEdge(state, c.src, 'inferred', c.tgt, c.weight - 0.3, 'cikarim');
+      if (res) {
+        epInferred += 1;
+        if (ep === epochCount - 1) {
+          pulses.push({
+            id: makeId('inf'),
+            edgeId: res.edge.id,
+            source: c.src,
+            target: c.tgt,
+            startTime: now + epInferred * 120,
+            durationMs: 780,
+            strength: 0.85,
+            kind: 'inferred',
+            hop: 0,
+          });
+        }
+      }
     }
 
-    // 2. Online SGD vector alignment along weighted edges
     for (const e of state.edges) {
       const a = state.concepts[e.source];
       const b = state.concepts[e.target];
       if (!a || !b) continue;
       if (e.relation === 'opposite') {
-        // Gentle repulsion for opposites
         const [va, vb] = alignVectors(a.vector, b.vector, -0.025);
         a.vector = va;
         b.vector = vb;
       } else {
-        const lr = 0.04 * e.weight;
-        const [va, vb] = alignVectors(a.vector, b.vector, lr);
+        const [va, vb] = alignVectors(a.vector, b.vector, 0.04 * e.weight);
         a.vector = va;
         b.vector = vb;
       }
       e.weight = Math.min(1.0, e.weight + 0.006);
+      e.myelination = Math.min(1.0, e.myelination + 0.01);
       epAligned += 1;
     }
 
-    // 3. Synaptic pruning of extremely weak inferred edges if graph grows dense
-    if (state.edges.length > 90) {
+    if (state.edges.length > 100) {
       const beforeLen = state.edges.length;
       state.edges = state.edges.filter((e) => !(e.origin === 'cikarim' && e.weight < 0.14));
       epPruned = beforeLen - state.edges.length;
     }
 
-    // 4. Confidence calibration
     const nodes = Object.values(state.concepts);
     let confSum = 0;
     for (const n of nodes) {
@@ -1316,7 +1585,6 @@ export function runSelfTrainingEpochs(
     state.totalEpochs += 1;
     const avgConf = nodes.length > 0 ? confSum / nodes.length : 0.5;
     const density = computeNetworkDensity(state);
-    // Smooth real optimization proxy derived from node uncertainty & sparse connectivity
     finalLoss = Number(
       Math.max(0.06, (1 - avgConf) * 0.85 + (1 - density) * 0.35 - Math.min(0.18, state.totalEpochs * 0.004)).toFixed(3),
     );
@@ -1339,18 +1607,13 @@ export function runSelfTrainingEpochs(
     totalAligned += epAligned;
   }
 
-  // After training, let Koza produce a fresh reflective thought
   const thoughtState = generateAutonomousThought(state);
   thoughtState.mood = 'dusunceli';
+  thoughtState.recentPulses = [...pulses, ...thoughtState.recentPulses].slice(0, 36);
 
   return {
     state: thoughtState,
-    summary: {
-      inferred: totalInferred,
-      pruned: totalPruned,
-      aligned: totalAligned,
-      finalLoss,
-    },
+    summary: {inferred: totalInferred, pruned: totalPruned, aligned: totalAligned, finalLoss},
   };
 }
 
@@ -1361,19 +1624,34 @@ export function bulkTeachText(
   const state = cloneState(prevState);
   const beforeConcepts = Object.keys(state.concepts).length;
   const beforeEdges = state.edges.length;
+  const now = Date.now();
+  const pulses: NeuralPulseEvent[] = [];
 
   const sentences = rawText
     .split(/[.!?\n]+/)
     .map((s) => s.trim())
-    .filter((s) => s.length >= 4);
+    .filter((s) => s.length >= 3);
 
   for (const s of sentences) {
     trainMarkovOnText(state, s);
     const rel = detectTeachingRelation(s);
     if (rel) {
-      const a = ensureConcept(state, rel.source, 'metin', 'kavram', rel.note);
-      const b = ensureConcept(state, rel.target, 'metin', 'kavram');
-      upsertEdge(state, a.id, rel.relation, b.id, 0.22, 'kullanici');
+      const {node: a} = ensureConcept(state, rel.source, 'metin', 'kavram', rel.note);
+      const {node: b} = ensureConcept(state, rel.target, 'metin', 'kavram');
+      const res = upsertEdge(state, a.id, rel.relation, b.id, 0.25, 'kullanici');
+      if (res) {
+        pulses.push({
+          id: makeId('blk'),
+          edgeId: res.edge.id,
+          source: a.id,
+          target: b.id,
+          startTime: now,
+          durationMs: 700,
+          strength: 0.9,
+          kind: 'growth',
+          hop: 0,
+        });
+      }
     }
 
     const tokens = tokenizeRaw(s).filter((t) => {
@@ -1381,13 +1659,13 @@ export function bulkTeachText(
       return f.length >= 3 && !TURKISH_STOPWORDS.has(f);
     });
     const ids: string[] = [];
-    for (const t of tokens.slice(0, 12)) {
-      const node = ensureConcept(state, t, 'metin', 'kavram');
+    for (const t of tokens.slice(0, 14)) {
+      const {node} = ensureConcept(state, t, 'metin', 'kavram');
       ids.push(node.id);
     }
     for (let i = 0; i < ids.length - 1; i++) {
-      const e = upsertEdge(state, ids[i], 'relates_to', ids[i + 1], 0.09, 'egitim');
-      if (e) {
+      const res = upsertEdge(state, ids[i], 'relates_to', ids[i + 1], 0.1, 'egitim');
+      if (res) {
         const [va, vb] = alignVectors(state.concepts[ids[i]].vector, state.concepts[ids[i + 1]].vector, 0.05);
         state.concepts[ids[i]].vector = va;
         state.concepts[ids[i + 1]].vector = vb;
@@ -1398,17 +1676,18 @@ export function bulkTeachText(
   state.totalInteractions += Math.min(5, sentences.length);
   const afterConcepts = Object.keys(state.concepts).length;
   const afterEdges = state.edges.length;
+  state.recentPulses = pulses.slice(0, 24);
 
   if (sentences.length > 0) {
     state.thoughts.push({
       id: makeId('th'),
-      text: `${sentences.length} cümleyi sindirdim: +${afterConcepts - beforeConcepts} yeni kavram ve +${afterEdges - beforeEdges} yeni bağlantı hafızama katıldı.`,
+      text: `${sentences.length} cümleyi sindirdim: +${afterConcepts - beforeConcepts} yeni nöron ve +${afterEdges - beforeEdges} yeni yol hafızama katıldı.`,
       concepts: Object.values(state.concepts)
         .sort((a, b) => b.createdAt - a.createdAt)
         .slice(0, 3)
         .map((c) => c.label),
       stage: computeEvolution(state).stage,
-      timestamp: Date.now(),
+      timestamp: now,
     });
   }
 
@@ -1429,14 +1708,98 @@ export function addManualRelation(
 ): KozaMemoryState {
   if (!sourceLabel.trim() || !targetLabel.trim()) return prevState;
   const state = cloneState(prevState);
-  const s = ensureConcept(state, sourceLabel, 'kullanici', 'kavram', note?.trim() || undefined);
-  const t = ensureConcept(state, targetLabel, 'kullanici', 'kavram');
-  upsertEdge(state, s.id, relation, t.id, 0.35, 'kullanici');
+  const now = Date.now();
+  const {node: s} = ensureConcept(state, sourceLabel, 'kullanici', 'kavram', note?.trim() || undefined);
+  const {node: t} = ensureConcept(state, targetLabel, 'kullanici', 'kavram');
+  const res = upsertEdge(state, s.id, relation, t.id, 0.35, 'kullanici');
   const [va, vb] = alignVectors(s.vector, t.vector, 0.14);
   s.vector = va;
   t.vector = vb;
   state.lastSignalIds = [s.id, t.id];
-  state.lastSignalTimestamp = Date.now();
+  state.lastSignalTimestamp = now;
+  if (res) {
+    state.recentPulses = [
+      {
+        id: makeId('man'),
+        edgeId: res.edge.id,
+        source: s.id,
+        target: t.id,
+        startTime: now,
+        durationMs: 760,
+        strength: 1,
+        kind: 'growth',
+        hop: 0,
+      },
+    ];
+  }
+  return state;
+}
+
+export function installKnowledgePack(
+  prevState: KozaMemoryState,
+  packId: string,
+): {state: KozaMemoryState; addedConcepts: number; addedEdges: number} {
+  const pack = KNOWLEDGE_PACKS.find((p) => p.id === packId);
+  if (!pack || prevState.installedPacks.includes(packId)) {
+    return {state: prevState, addedConcepts: 0, addedEdges: 0};
+  }
+  const state = cloneState(prevState);
+  const beforeC = Object.keys(state.concepts).length;
+  const beforeE = state.edges.length;
+  for (const c of pack.concepts) {
+    const {node} = ensureConcept(state, c.label, 'paket', 'kavram', c.note);
+    if (typeof c.sentiment === 'number') node.sentiment = c.sentiment;
+  }
+  for (const [src, rel, tgt, w] of pack.edges) {
+    const sid = foldTurkish(src);
+    const tid = foldTurkish(tgt);
+    if (!state.concepts[sid]) ensureConcept(state, src, 'paket', 'kavram');
+    if (!state.concepts[tid]) ensureConcept(state, tgt, 'paket', 'kavram');
+    upsertEdge(state, sid, rel, tid, w - 0.35, 'paket');
+  }
+  for (const line of pack.corpus) trainMarkovOnText(state, line);
+  state.installedPacks.push(packId);
+  state.recentPulses = computeWavePulses(
+    state,
+    pack.concepts.slice(0, 4).map((c) => foldTurkish(c.label)),
+    2,
+  );
+  return {
+    state,
+    addedConcepts: Math.max(0, Object.keys(state.concepts).length - beforeC),
+    addedEdges: Math.max(0, state.edges.length - beforeE),
+  };
+}
+
+export function addResponseRule(
+  prevState: KozaMemoryState,
+  triggerRaw: string,
+  responseRaw: string,
+): KozaMemoryState {
+  const trigger = foldTurkish(triggerRaw);
+  const response = responseRaw.trim();
+  if (!trigger || !response) return prevState;
+  const state = cloneState(prevState);
+  const existing = state.rules.find((r) => r.trigger === trigger);
+  if (existing) {
+    if (!existing.responses.includes(response)) existing.responses.push(response);
+  } else {
+    state.rules.push({
+      id: makeId('rule'),
+      trigger,
+      responses: [response],
+      confidence: 0.9,
+      uses: 0,
+      createdAt: Date.now(),
+    });
+  }
+  ensureConcept(state, triggerRaw, 'kullanici', 'kavram', `Özel kural: ${response}`);
+  return state;
+}
+
+export function deleteResponseRule(prevState: KozaMemoryState, ruleId: string): KozaMemoryState {
+  const state = cloneState(prevState);
+  state.rules = state.rules.filter((r) => r.id !== ruleId);
   return state;
 }
 

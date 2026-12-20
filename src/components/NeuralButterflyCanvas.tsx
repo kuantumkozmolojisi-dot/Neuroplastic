@@ -1,5 +1,7 @@
 import {useEffect, useRef} from 'react';
-import {ConceptNode, KozaMemoryState, StageId} from '../engine/types';
+import {ConceptNode, KozaMemoryState, NeuralPulseEvent, StageId} from '../engine/types';
+
+export type GraphFilter = 'all' | 'learned' | 'inferred' | 'active';
 
 interface NeuralButterflyCanvasProps {
   state: KozaMemoryState;
@@ -9,6 +11,10 @@ interface NeuralButterflyCanvasProps {
   selectedId?: string | null;
   onSelectConcept?: (id: string | null) => void;
   isDark: boolean;
+  filter?: GraphFilter;
+  pulseSpeed?: number; // 0.5 to 2.0
+  axonGlow?: number; // 0.4 to 1.6
+  resetCameraKey?: number;
 }
 
 interface SimNode {
@@ -21,6 +27,59 @@ interface SimNode {
   radius: number;
   origin: ConceptNode['origin'];
   energy: number;
+  burst: number; // 0..1 postsynaptic arrival flash
+  phase: number;
+}
+
+interface ActiveAnimPulse extends NeuralPulseEvent {
+  localStart: number;
+}
+
+function hashEdge(str: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return ((h >>> 0) % 1000) / 1000;
+}
+
+// Compute organic quadratic Bezier control point for a curved axon path
+function getAxonControl(
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  edgeId: string,
+): {cx: number; cy: number} {
+  const mx = (ax + bx) * 0.5;
+  const my = (ay + by) * 0.5;
+  const dx = bx - ax;
+  const dy = by - ay;
+  const len = Math.hypot(dx, dy) || 1;
+  const h = hashEdge(edgeId);
+  const sign = h >= 0.5 ? 1 : -1;
+  const mag = 16 + (Math.abs(h - 0.5) * 2) * Math.min(54, len * 0.28);
+  return {
+    cx: mx + (-dy / len) * mag * sign,
+    cy: my + (dx / len) * mag * sign,
+  };
+}
+
+function evalQuad(
+  ax: number,
+  ay: number,
+  cx: number,
+  cy: number,
+  bx: number,
+  by: number,
+  t: number,
+): {x: number; y: number} {
+  const u = 1 - t;
+  return {
+    x: u * u * ax + 2 * u * t * cx + t * t * bx,
+    y: u * u * ay + 2 * u * t * cy + t * t * by,
+  };
 }
 
 function drawOrganism(
@@ -40,28 +99,31 @@ function drawOrganism(
   const amber = '#E8A849';
   const sky = '#38BDF8';
   const ink = isDark ? '#E6ECF5' : '#0F172A';
-  const breath = 1 + Math.sin(t * 2.1) * 0.035 + pulse * 0.08;
+  const breath = 1 + Math.sin(t * 2.1) * 0.032 + pulse * 0.075;
 
-  // Ambient specimen radial field
-  const grad = ctx.createRadialGradient(0, 0, 8, 0, 0, 118 * breath);
-  grad.addColorStop(0, isDark ? `rgba(232,168,73,${0.16 + pulse * 0.12})` : `rgba(232,168,73,${0.12 + pulse * 0.08})`);
-  grad.addColorStop(0.55, isDark ? 'rgba(56,189,248,0.06)' : 'rgba(56,189,248,0.05)');
+  const grad = ctx.createRadialGradient(0, 0, 8, 0, 0, 124 * breath);
+  grad.addColorStop(
+    0,
+    isDark
+      ? `rgba(232,168,73,${0.18 + pulse * 0.14})`
+      : `rgba(232,168,73,${0.13 + pulse * 0.09})`,
+  );
+  grad.addColorStop(0.55, isDark ? 'rgba(56,189,248,0.07)' : 'rgba(56,189,248,0.06)');
   grad.addColorStop(1, 'rgba(0,0,0,0)');
   ctx.fillStyle = grad;
   ctx.beginPath();
-  ctx.arc(0, 0, 118 * breath, 0, Math.PI * 2);
+  ctx.arc(0, 0, 124 * breath, 0, Math.PI * 2);
   ctx.fill();
 
-  // Scientific calibration reticle rings
   ctx.strokeStyle = isDark ? 'rgba(148,163,184,0.14)' : 'rgba(15,23,42,0.1)';
   ctx.lineWidth = 1;
   ctx.beginPath();
-  ctx.arc(0, 0, 96, 0, Math.PI * 2);
+  ctx.arc(0, 0, 98, 0, Math.PI * 2);
   ctx.stroke();
 
   ctx.setLineDash([2, 6]);
   ctx.beginPath();
-  ctx.arc(0, 0, 72, t * 0.12, t * 0.12 + Math.PI * 2);
+  ctx.arc(0, 0, 74, t * 0.11, t * 0.11 + Math.PI * 2);
   ctx.stroke();
   ctx.setLineDash([]);
 
@@ -76,10 +138,9 @@ function drawOrganism(
     ctx.ellipse(0, 0, r * 0.82, r * 1.05, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.strokeStyle = isDark ? 'rgba(246,211,139,0.55)' : 'rgba(180,110,20,0.45)';
-    ctx.lineWidth = 1.5;
+    ctx.lineWidth = 1.4;
     ctx.stroke();
 
-    // Inner nucleus spark
     ctx.fillStyle = ink;
     ctx.beginPath();
     ctx.arc(Math.sin(t * 1.6) * 4, Math.cos(t * 1.2) * 5, 4 + pulse * 3, 0, Math.PI * 2);
@@ -88,8 +149,8 @@ function drawOrganism(
     const segs = 5;
     for (let i = 0; i < segs; i++) {
       const p = i / (segs - 1);
-      const x = (p - 0.5) * 76;
-      const y = Math.sin(t * 2.8 + i * 0.85) * 8;
+      const x = (p - 0.5) * 78;
+      const y = Math.sin(t * 2.6 + i * 0.85) * 8;
       const r = (11 + Math.sin(p * Math.PI) * 9) * (i === segs - 1 ? 1.15 : 1);
       ctx.fillStyle = i % 2 === 0 ? amber : sky;
       ctx.globalAlpha = 0.72 + (i === segs - 1 ? 0.25 : 0);
@@ -98,32 +159,29 @@ function drawOrganism(
       ctx.fill();
     }
     ctx.globalAlpha = 1;
-    // Head glow node
     ctx.fillStyle = ink;
     ctx.beginPath();
-    ctx.arc(38, Math.sin(t * 2.8 + 4 * 0.85) * 8 - 3, 3.5, 0, Math.PI * 2);
+    ctx.arc(39, Math.sin(t * 2.6 + 4 * 0.85) * 8 - 3, 3.5, 0, Math.PI * 2);
     ctx.fill();
   } else if (stage === 'tirtil') {
     const segs = 8;
     for (let i = 0; i < segs; i++) {
       const p = i / (segs - 1);
       const x = (p - 0.5) * 108;
-      const y = Math.sin(t * 3.1 + i * 0.72) * 11;
+      const y = Math.sin(t * 3.0 + i * 0.72) * 11;
       const r = (8 + Math.sin(p * Math.PI) * 8) * (1 + pulse * 0.08);
       ctx.fillStyle = i % 2 === 0 ? 'rgba(232,168,73,0.85)' : 'rgba(56,189,248,0.78)';
       ctx.beginPath();
       ctx.ellipse(x, y, r * 1.1, r * 0.9, 0, 0, Math.PI * 2);
       ctx.fill();
-
       ctx.strokeStyle = isDark ? 'rgba(255,255,255,0.22)' : 'rgba(15,23,42,0.16)';
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.arc(x, y, r * 0.35, 0, Math.PI * 2);
       ctx.stroke();
     }
-    // Delicate feelers
     const hx = 54;
-    const hy = Math.sin(t * 3.1 + 7 * 0.72) * 11;
+    const hy = Math.sin(t * 3.0 + 7 * 0.72) * 11;
     ctx.strokeStyle = ink;
     ctx.lineWidth = 1.6;
     ctx.beginPath();
@@ -133,18 +191,14 @@ function drawOrganism(
     ctx.quadraticCurveTo(hx + 22, hy + 14, hx + 28, hy + 8);
     ctx.stroke();
   } else if (stage === 'koza') {
-    // Translucent chrysalis shell + silk suspension thread
     ctx.strokeStyle = isDark ? 'rgba(230,236,245,0.35)' : 'rgba(15,23,42,0.25)';
     ctx.lineWidth = 1.2;
     ctx.beginPath();
-    ctx.moveTo(0, -96);
+    ctx.moveTo(0, -98);
     ctx.lineTo(0, -56);
     ctx.stroke();
 
-    const sway = Math.sin(t * 1.25) * 0.06;
-    ctx.rotate(sway);
-
-    // Outer cocoon geometry
+    ctx.rotate(Math.sin(t * 1.2) * 0.055);
     ctx.fillStyle = isDark ? 'rgba(232,168,73,0.18)' : 'rgba(232,168,73,0.24)';
     ctx.strokeStyle = amber;
     ctx.lineWidth = 1.8;
@@ -156,7 +210,6 @@ function drawOrganism(
     ctx.fill();
     ctx.stroke();
 
-    // Inner silk neural ribs
     ctx.strokeStyle = isDark ? 'rgba(56,189,248,0.45)' : 'rgba(2,132,199,0.4)';
     ctx.lineWidth = 1;
     for (let y = -34; y <= 34; y += 17) {
@@ -167,7 +220,6 @@ function drawOrganism(
       ctx.stroke();
     }
 
-    // Glowing metamorphosis core
     ctx.fillStyle = sky;
     ctx.globalAlpha = 0.65 + Math.sin(t * 3.4) * 0.25;
     ctx.beginPath();
@@ -175,14 +227,10 @@ function drawOrganism(
     ctx.fill();
     ctx.globalAlpha = 1;
   } else {
-    // Full articulated luminous butterfly (Kelebek)
-    const flap = 0.8 + Math.sin(t * 3.0) * 0.16 + pulse * 0.1;
-
+    const flap = 0.8 + Math.sin(t * 2.8) * 0.16 + pulse * 0.1;
     const drawSide = (dir: 1 | -1) => {
       ctx.save();
       ctx.scale(dir * flap, 1);
-
-      // Forewing
       const fw = ctx.createLinearGradient(0, -64, 96, 12);
       fw.addColorStop(0, dir === -1 ? 'rgba(246,196,109,0.88)' : 'rgba(125,211,252,0.88)');
       fw.addColorStop(1, dir === -1 ? 'rgba(217,130,43,0.34)' : 'rgba(2,132,199,0.34)');
@@ -197,7 +245,6 @@ function drawOrganism(
       ctx.fill();
       ctx.stroke();
 
-      // Hindwing
       ctx.fillStyle = dir === -1 ? 'rgba(232,168,73,0.38)' : 'rgba(56,189,248,0.38)';
       ctx.beginPath();
       ctx.moveTo(5, 8);
@@ -207,8 +254,7 @@ function drawOrganism(
       ctx.fill();
       ctx.stroke();
 
-      // Delicate neural wing veins
-      ctx.strokeStyle = isDark ? 'rgba(248,250,252,0.38)' : 'rgba(15,23,42,0.22)';
+      ctx.strokeStyle = isDark ? 'rgba(248,250,252,0.4)' : 'rgba(15,23,42,0.22)';
       ctx.lineWidth = 0.9;
       ctx.beginPath();
       ctx.moveTo(6, -2);
@@ -219,26 +265,21 @@ function drawOrganism(
       ctx.lineTo(44, 48);
       ctx.stroke();
 
-      // Wing synapses
       ctx.fillStyle = isDark ? '#F8FAFC' : '#0F172A';
       ctx.beginPath();
       ctx.arc(66, -42, 2.8, 0, Math.PI * 2);
       ctx.arc(44, 48, 2.4, 0, Math.PI * 2);
       ctx.fill();
-
       ctx.restore();
     };
-
     drawSide(-1);
     drawSide(1);
 
-    // Body capsule
     ctx.fillStyle = ink;
     ctx.beginPath();
     ctx.ellipse(0, 6, 5.2, 34, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Antennae
     ctx.strokeStyle = ink;
     ctx.lineWidth = 1.6;
     ctx.beginPath();
@@ -269,20 +310,50 @@ export function NeuralButterflyCanvas({
   selectedId = null,
   onSelectConcept,
   isDark,
+  filter = 'all',
+  pulseSpeed = 1,
+  axonGlow = 1,
+  resetCameraKey = 0,
 }: NeuralButterflyCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const simNodesRef = useRef<SimNode[]>([]);
+  const pulsesRef = useRef<ActiveAnimPulse[]>([]);
+  const seenPulseIdsRef = useRef<Set<string>>(new Set());
   const dragNodeRef = useRef<SimNode | null>(null);
+  const panningRef = useRef<{startX: number; startY: number; camX: number; camY: number} | null>(null);
+  const cameraRef = useRef<{x: number; y: number; zoom: number}>({x: 0, y: 0, zoom: 1});
   const hoverNodeRef = useRef<SimNode | null>(null);
   const stateRef = useRef(state);
   const stageRef = useRef(stage);
   const activeSetRef = useRef<Set<string>>(new Set(activeIds));
   const selectedRef = useRef<string | null>(selectedId);
   const isDarkRef = useRef(isDark);
+  const filterRef = useRef<GraphFilter>(filter);
+  const pulseSpeedRef = useRef(pulseSpeed);
+  const axonGlowRef = useRef(axonGlow);
 
   useEffect(() => {
     stateRef.current = state;
+    // Ingest new real neural pulse events from the cognitive engine
+    if (state.recentPulses && state.recentPulses.length > 0) {
+      const nowPerf = performance.now();
+      const nowEpoch = Date.now();
+      for (const p of state.recentPulses) {
+        if (seenPulseIdsRef.current.has(p.id)) continue;
+        seenPulseIdsRef.current.add(p.id);
+        const offset = Math.max(-200, p.startTime - nowEpoch);
+        pulsesRef.current.push({
+          ...p,
+          localStart: nowPerf + offset,
+        });
+      }
+      // Keep memory tidy
+      if (seenPulseIdsRef.current.size > 600) {
+        seenPulseIdsRef.current = new Set(Array.from(seenPulseIdsRef.current).slice(-200));
+      }
+    }
   }, [state]);
+
   useEffect(() => {
     stageRef.current = stage;
   }, [stage]);
@@ -295,39 +366,66 @@ export function NeuralButterflyCanvas({
   useEffect(() => {
     isDarkRef.current = isDark;
   }, [isDark]);
+  useEffect(() => {
+    filterRef.current = filter;
+  }, [filter]);
+  useEffect(() => {
+    pulseSpeedRef.current = pulseSpeed;
+  }, [pulseSpeed]);
+  useEffect(() => {
+    axonGlowRef.current = axonGlow;
+  }, [axonGlow]);
+  useEffect(() => {
+    cameraRef.current = {x: 0, y: 0, zoom: 1};
+  }, [resetCameraKey]);
 
-  // Synchronize simulation nodes with concept memory
   useEffect(() => {
     if (mode !== 'full') return;
     const concepts = Object.values(state.concepts)
-      .sort((a, b) => b.frequency + b.activation * 4 - (a.frequency + a.activation * 4))
-      .slice(0, 72);
+      .sort((a, b) => b.frequency + b.activation * 5 - (a.frequency + a.activation * 5))
+      .slice(0, 96);
     const existing = new Map(simNodesRef.current.map((n) => [n.id, n]));
     const next: SimNode[] = concepts.map((c, idx) => {
       const prev = existing.get(c.id);
       if (prev) {
         prev.label = c.label;
         prev.origin = c.origin;
-        prev.energy = c.activation;
-        prev.radius = Math.min(18, 6 + Math.sqrt(c.frequency) * 2.4);
+        prev.energy = Math.max(prev.energy, c.activation);
+        prev.radius = Math.min(19, 6 + Math.sqrt(c.frequency) * 2.3);
         return prev;
       }
-      const angle = (idx / Math.max(1, concepts.length)) * Math.PI * 2;
-      const dist = 80 + (idx % 5) * 34;
+      // Place brand-new user words close to their first connected neighbor so growth cone animation reads dramatically!
+      const connectedEdge = state.edges.find((e) => e.source === c.id || e.target === c.id);
+      const partnerId = connectedEdge
+        ? connectedEdge.source === c.id
+          ? connectedEdge.target
+          : connectedEdge.source
+        : null;
+      const partner = partnerId ? existing.get(partnerId) : null;
+      const angle = hashEdge(c.id) * Math.PI * 2;
+      const startX = partner
+        ? partner.x + Math.cos(angle) * 95
+        : Math.cos((idx / Math.max(1, concepts.length)) * Math.PI * 2) * (90 + (idx % 5) * 34);
+      const startY = partner
+        ? partner.y + Math.sin(angle) * 95
+        : Math.sin((idx / Math.max(1, concepts.length)) * Math.PI * 2) * (90 + (idx % 5) * 34);
+
       return {
         id: c.id,
         label: c.label,
-        x: Math.cos(angle) * dist,
-        y: Math.sin(angle) * dist,
+        x: startX,
+        y: startY,
         vx: 0,
         vy: 0,
-        radius: Math.min(18, 6 + Math.sqrt(c.frequency) * 2.4),
+        radius: Math.min(19, 6 + Math.sqrt(c.frequency) * 2.3),
         origin: c.origin,
-        energy: c.activation,
+        energy: c.activation || 0.85,
+        burst: 1.0, // Dramatic birth glow on newly created neurons
+        phase: hashEdge(c.id + 'p') * Math.PI * 2,
       };
     });
     simNodesRef.current = next;
-  }, [state.concepts, mode]);
+  }, [state.concepts, state.edges, mode]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -347,21 +445,34 @@ export function NeuralButterflyCanvas({
     const ro = new ResizeObserver(resize);
     ro.observe(canvas);
 
+    const screenToWorld = (clientX: number, clientY: number) => {
+      const rect = canvas.getBoundingClientRect();
+      const cam = cameraRef.current;
+      return {
+        wx: (clientX - rect.left - rect.width / 2 - cam.x) / cam.zoom,
+        wy: (clientY - rect.top - rect.height / 2 - cam.y) / cam.zoom,
+      };
+    };
+
     const handlePointerMove = (e: PointerEvent) => {
       if (mode !== 'full') return;
-      const rect = canvas.getBoundingClientRect();
-      const mx = e.clientX - rect.left - rect.width / 2;
-      const my = e.clientY - rect.top - rect.height / 2;
+      if (panningRef.current) {
+        cameraRef.current.x = panningRef.current.camX + (e.clientX - panningRef.current.startX);
+        cameraRef.current.y = panningRef.current.camY + (e.clientY - panningRef.current.startY);
+        canvas.style.cursor = 'grabbing';
+        return;
+      }
+      const {wx, wy} = screenToWorld(e.clientX, e.clientY);
       if (dragNodeRef.current) {
-        dragNodeRef.current.x = mx;
-        dragNodeRef.current.y = my;
+        dragNodeRef.current.x = wx;
+        dragNodeRef.current.y = wy;
         dragNodeRef.current.vx = 0;
         dragNodeRef.current.vy = 0;
         return;
       }
       let hit: SimNode | null = null;
       for (const n of simNodesRef.current) {
-        if (Math.hypot(mx - n.x, my - n.y) <= n.radius + 7) {
+        if (Math.hypot(wx - n.x, wy - n.y) <= n.radius + 8) {
           hit = n;
           break;
         }
@@ -372,26 +483,42 @@ export function NeuralButterflyCanvas({
 
     const handlePointerDown = (e: PointerEvent) => {
       if (mode !== 'full') return;
-      const rect = canvas.getBoundingClientRect();
-      const mx = e.clientX - rect.left - rect.width / 2;
-      const my = e.clientY - rect.top - rect.height / 2;
+      const {wx, wy} = screenToWorld(e.clientX, e.clientY);
       for (const n of simNodesRef.current) {
-        if (Math.hypot(mx - n.x, my - n.y) <= n.radius + 8) {
+        if (Math.hypot(wx - n.x, wy - n.y) <= n.radius + 9) {
           dragNodeRef.current = n;
+          n.burst = 0.85;
           onSelectConcept?.(n.id);
           return;
         }
       }
+      panningRef.current = {
+        startX: e.clientX,
+        startY: e.clientY,
+        camX: cameraRef.current.x,
+        camY: cameraRef.current.y,
+      };
       onSelectConcept?.(null);
     };
 
     const handlePointerUp = () => {
       dragNodeRef.current = null;
+      panningRef.current = null;
+    };
+
+    const handleWheel = (e: WheelEvent) => {
+      if (mode !== 'full') return;
+      e.preventDefault();
+      const factor = e.deltaY < 0 ? 1.09 : 0.92;
+      cameraRef.current.zoom = Math.max(0.45, Math.min(2.6, cameraRef.current.zoom * factor));
     };
 
     canvas.addEventListener('pointermove', handlePointerMove);
     canvas.addEventListener('pointerdown', handlePointerDown);
+    canvas.addEventListener('wheel', handleWheel, {passive: false});
     window.addEventListener('pointerup', handlePointerUp);
+
+    let lastAmbientSpikeAt = 0;
 
     const render = (now: number) => {
       const t = now * 0.001;
@@ -404,94 +531,152 @@ export function NeuralButterflyCanvas({
       const st = stateRef.current;
       const currentStage = stageRef.current;
       const activeSet = activeSetRef.current;
+      const speed = pulseSpeedRef.current;
+      const glow = axonGlowRef.current;
       const timeSinceSignal = Math.max(0, (Date.now() - st.lastSignalTimestamp) / 1000);
-      const pulse = Math.max(0, Math.exp(-timeSinceSignal * 0.9));
+      const globalPulse = Math.max(0, Math.exp(-timeSinceSignal * 0.85));
 
       ctx.clearRect(0, 0, w, h);
 
       if (mode === 'compact') {
-        const scale = Math.min(w, h) / 250;
-        drawOrganism(ctx, cx, cy, scale, currentStage, t, dark, pulse);
+        const scale = Math.min(w, h) / 252;
+        drawOrganism(ctx, cx, cy, scale, currentStage, t, dark, globalPulse);
 
-        // Orbiting active word particles
         const orbitNodes = Object.values(st.concepts)
-          .sort((a, b) => (activeSet.has(b.id) ? 10 : 0) + b.activation - ((activeSet.has(a.id) ? 10 : 0) + a.activation))
-          .slice(0, 8);
+          .sort(
+            (a, b) =>
+              (activeSet.has(b.id) ? 10 : 0) +
+              b.activation -
+              ((activeSet.has(a.id) ? 10 : 0) + a.activation),
+          )
+          .slice(0, 9);
+
         orbitNodes.forEach((node, i) => {
           const isHot = activeSet.has(node.id) || st.lastSignalIds.includes(node.id);
-          const ang = t * 0.25 + (i / Math.max(1, orbitNodes.length)) * Math.PI * 2;
-          const rx = Math.min(w, h) * 0.39;
-          const ry = Math.min(w, h) * 0.35;
+          const ang = t * 0.22 + (i / Math.max(1, orbitNodes.length)) * Math.PI * 2;
+          const rx = Math.min(w, h) * 0.4;
+          const ry = Math.min(w, h) * 0.36;
           const px = cx + Math.cos(ang) * rx;
           const py = cy + Math.sin(ang) * ry;
 
+          // Organic curved filament linking organism to active orbiting words
           if (isHot) {
-            ctx.strokeStyle = dark ? 'rgba(56,189,248,0.28)' : 'rgba(2,132,199,0.26)';
-            ctx.lineWidth = 1;
+            const ctrl = getAxonControl(cx, cy, px, py, node.id);
+            ctx.strokeStyle = dark ? 'rgba(56,189,248,0.28)' : 'rgba(2,132,199,0.24)';
+            ctx.lineWidth = 1.1;
             ctx.beginPath();
             ctx.moveTo(cx, cy);
-            ctx.lineTo(px, py);
+            ctx.quadraticCurveTo(ctrl.cx, ctrl.cy, px, py);
             ctx.stroke();
+
+            // Action-potential dot traveling smoothly outward
+            const pt = evalQuad(cx, cy, ctrl.cx, ctrl.cy, px, py, (t * 0.65 * speed + i * 0.23) % 1);
+            ctx.fillStyle = node.origin === 'kullanici' ? '#E8A849' : '#38BDF8';
+            ctx.beginPath();
+            ctx.arc(pt.x, pt.y, 2.2, 0, Math.PI * 2);
+            ctx.fill();
           }
-          ctx.fillStyle = isHot ? '#38BDF8' : dark ? 'rgba(232,168,73,0.65)' : 'rgba(217,130,43,0.75)';
+
+          // Multi-layered tiny soma
+          if (isHot) {
+            ctx.fillStyle = node.origin === 'kullanici' ? 'rgba(232,168,73,0.2)' : 'rgba(56,189,248,0.2)';
+            ctx.beginPath();
+            ctx.arc(px, py, 8, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.fillStyle = isHot
+            ? node.origin === 'kullanici'
+              ? '#E8A849'
+              : '#38BDF8'
+            : dark
+              ? 'rgba(232,168,73,0.55)'
+              : 'rgba(217,130,43,0.65)';
           ctx.beginPath();
-          ctx.arc(px, py, isHot ? 4 : 2.6, 0, Math.PI * 2);
+          ctx.arc(px, py, isHot ? 3.8 : 2.5, 0, Math.PI * 2);
           ctx.fill();
 
           if (isHot) {
             ctx.font = '500 10px "JetBrains Mono", monospace';
-            ctx.fillStyle = dark ? 'rgba(230,236,245,0.85)' : 'rgba(15,23,42,0.85)';
+            ctx.fillStyle = dark ? 'rgba(230,236,245,0.88)' : 'rgba(15,23,42,0.88)';
             ctx.textAlign = 'center';
-            ctx.fillText(node.label, px, py - 9);
+            ctx.fillText(node.label, px, py - 11);
           }
         });
       } else {
-        // Full interactive force-directed neural graph with living butterfly anchor behind
+        // Full Realistic Biological-Synaptic Network Stage
+        const cam = cameraRef.current;
         const nodes = simNodesRef.current;
         const nodeMap = new Map(nodes.map((n) => [n.id, n]));
-        const maxSpan = Math.min(w, h) * 0.44;
+        const filt = filterRef.current;
 
-        // Faint coordinate grid
-        ctx.strokeStyle = dark ? 'rgba(148,163,184,0.05)' : 'rgba(15,23,42,0.05)';
+        // Subtle ambient spontaneous resting-state action potential every ~2.2s so the mind feels alive
+        if (st.edges.length > 0 && now - lastAmbientSpikeAt > 2100 / speed) {
+          lastAmbientSpikeAt = now;
+          const randEdge = st.edges[Math.floor(Math.random() * st.edges.length)];
+          if (randEdge && nodeMap.has(randEdge.source) && nodeMap.has(randEdge.target)) {
+            pulsesRef.current.push({
+              id: `amb-${now}`,
+              edgeId: randEdge.id,
+              source: randEdge.source,
+              target: randEdge.target,
+              startTime: Date.now(),
+              localStart: now,
+              durationMs: Math.round((880 - randEdge.myelination * 260) / speed),
+              strength: 0.48 + randEdge.weight * 0.25,
+              kind: randEdge.origin === 'cikarim' ? 'inferred' : 'spike',
+              hop: 0,
+            });
+          }
+        }
+
+        // Background subtle scientific coordinate grid
+        ctx.strokeStyle = dark ? 'rgba(148,163,184,0.045)' : 'rgba(15,23,42,0.045)';
         ctx.lineWidth = 1;
-        const step = 48;
-        for (let x = cx % step; x < w; x += step) {
+        const step = 52;
+        const ox = (cx + cam.x) % step;
+        const oy = (cy + cam.y) % step;
+        for (let x = ox; x < w; x += step) {
           ctx.beginPath();
           ctx.moveTo(x, 0);
           ctx.lineTo(x, h);
           ctx.stroke();
         }
-        for (let y = cy % step; y < h; y += step) {
+        for (let y = oy; y < h; y += step) {
           ctx.beginPath();
           ctx.moveTo(0, y);
           ctx.lineTo(w, y);
           ctx.stroke();
         }
 
-        // Subtle metamorphosis organism silhouette anchoring the neural space
         ctx.save();
-        ctx.globalAlpha = dark ? 0.22 : 0.16;
-        drawOrganism(ctx, cx, cy, Math.min(w, h) / 290, currentStage, t, dark, pulse * 0.6);
+        ctx.translate(cx + cam.x, cy + cam.y);
+        ctx.scale(cam.zoom, cam.zoom);
+
+        // Faint metamorphosis organism behind the neural network
+        ctx.save();
+        ctx.globalAlpha = dark ? 0.16 : 0.12;
+        drawOrganism(ctx, 0, 0, 1.38, currentStage, t, dark, globalPulse * 0.55);
         ctx.restore();
 
-        // Force-directed simulation step
+        // Force-directed organic physics with gentle breathing drift
         for (let i = 0; i < nodes.length; i++) {
           const a = nodes[i];
+          a.burst = Math.max(0, a.burst - 0.018);
+          a.energy = Math.max(0.08, a.energy * 0.992);
           if (a === dragNodeRef.current) continue;
-          // Center pull
-          a.vx += -a.x * 0.0022;
-          a.vy += -a.y * 0.0022;
+          a.vx += -a.x * 0.0018;
+          a.vy += -a.y * 0.0018;
           for (let j = i + 1; j < nodes.length; j++) {
             const b = nodes[j];
             const dx = b.x - a.x;
             const dy = b.y - a.y;
             const distSq = dx * dx + dy * dy + 1;
-            if (distSq < 18000) {
-              const force = 190 / distSq;
+            if (distSq < 28000) {
+              const force = 260 / distSq;
               const fx = dx * force;
               const fy = dy * force;
               a.vx -= fx;
-              a.vy -= fy;
+              a.vy += -fy;
               if (b !== dragNodeRef.current) {
                 b.vx += fx;
                 b.vy += fy;
@@ -507,8 +692,8 @@ export function NeuralButterflyCanvas({
           const dx = b.x - a.x;
           const dy = b.y - a.y;
           const dist = Math.hypot(dx, dy) || 1;
-          const ideal = 82 + (1 - e.weight) * 58;
-          const pull = (dist - ideal) * 0.004 * e.weight;
+          const ideal = 104 + (1 - e.weight) * 66;
+          const pull = (dist - ideal) * 0.0038 * (0.4 + e.weight);
           const fx = (dx / dist) * pull;
           const fy = (dy / dist) * pull;
           if (a !== dragNodeRef.current) {
@@ -523,19 +708,37 @@ export function NeuralButterflyCanvas({
 
         for (const n of nodes) {
           if (n === dragNodeRef.current) continue;
-          n.vx *= 0.86;
-          n.vy *= 0.86;
-          n.x = Math.max(-maxSpan * 1.35, Math.min(maxSpan * 1.35, n.x + n.vx));
-          n.y = Math.max(-maxSpan * 0.96, Math.min(maxSpan * 0.96, n.y + n.vy));
+          n.vx *= 0.85;
+          n.vy *= 0.85;
+          n.x += n.vx;
+          n.y += n.vy;
         }
 
-        // Draw edges & traveling neural signal pulses
         const selId = selectedRef.current;
         const hovId = hoverNodeRef.current?.id || null;
+
+        const isNodeVisible = (n: SimNode) => {
+          if (filt === 'all') return true;
+          if (filt === 'learned') return n.origin === 'kullanici' || n.origin === 'metin';
+          if (filt === 'inferred') {
+            return st.edges.some(
+              (e) => e.origin === 'cikarim' && (e.source === n.id || e.target === n.id),
+            );
+          }
+          if (filt === 'active') {
+            return activeSet.has(n.id) || st.lastSignalIds.includes(n.id) || n.id === selId || n.burst > 0.1;
+          }
+          return true;
+        };
+
+        // 1. Render curved myelinated axon pathways
         for (const e of st.edges) {
           const a = nodeMap.get(e.source);
           const b = nodeMap.get(e.target);
           if (!a || !b) continue;
+          if (filt === 'inferred' && e.origin !== 'cikarim') continue;
+          if (filt === 'learned' && !isNodeVisible(a) && !isNodeVisible(b)) continue;
+
           const highlighted =
             e.source === selId ||
             e.target === selId ||
@@ -543,76 +746,241 @@ export function NeuralButterflyCanvas({
             e.target === hovId ||
             (st.lastSignalIds.includes(e.source) && st.lastSignalIds.includes(e.target));
 
-          ctx.strokeStyle = highlighted
-            ? e.relation === 'opposite'
-              ? 'rgba(244,63,94,0.75)'
-              : e.origin === 'cikarim'
-                ? 'rgba(56,189,248,0.8)'
-                : 'rgba(232,168,73,0.85)'
+          const ctrl = getAxonControl(a.x, a.y, b.x, b.y, e.id);
+          const baseAlpha = highlighted
+            ? 0.65
             : e.origin === 'cikarim'
-              ? dark
-                ? 'rgba(56,189,248,0.2)'
-                : 'rgba(2,132,199,0.22)'
-              : dark
-                ? `rgba(148,163,184,${0.12 + e.weight * 0.2})`
-                : `rgba(15,23,42,${0.08 + e.weight * 0.16})`;
+              ? 0.18
+              : 0.12 + e.myelination * 0.18;
 
-          if (e.origin === 'cikarim') ctx.setLineDash([4, 4]);
-          ctx.lineWidth = highlighted ? 1.8 : 0.9 + e.weight * 0.6;
-          ctx.beginPath();
-          ctx.moveTo(cx + a.x, cy + a.y);
-          ctx.lineTo(cx + b.x, cy + b.y);
-          ctx.stroke();
-          ctx.setLineDash([]);
-
-          if (highlighted) {
-            const p = (t * 0.8 + e.weight) % 1;
-            const px = cx + a.x + (b.x - a.x) * p;
-            const py = cy + a.y + (b.y - a.y) * p;
-            ctx.fillStyle = e.origin === 'cikarim' ? '#38BDF8' : '#E8A849';
+          // Subtle soft outer myelin sheath glow on reinforced/highlighted pathways
+          if (highlighted || e.myelination > 0.68) {
+            ctx.strokeStyle =
+              e.relation === 'opposite'
+                ? `rgba(244,63,94,${0.12 * glow})`
+                : e.origin === 'cikarim' || e.relation === 'phonetic'
+                  ? `rgba(56,189,248,${0.12 * glow})`
+                  : `rgba(232,168,73,${0.13 * glow})`;
+            ctx.lineWidth = (4.2 + e.myelination * 2.5);
             ctx.beginPath();
-            ctx.arc(px, py, 2.6, 0, Math.PI * 2);
-            ctx.fill();
-          }
-        }
-
-        // Draw nodes & crisp labels
-        ctx.textAlign = 'center';
-        for (const n of nodes) {
-          const isSelected = n.id === selId;
-          const isHovered = n.id === hovId;
-          const isHot = activeSet.has(n.id) || st.lastSignalIds.includes(n.id);
-          const nx = cx + n.x;
-          const ny = cy + n.y;
-
-          if (isSelected || isHovered || isHot) {
-            ctx.strokeStyle = isSelected ? '#E8A849' : 'rgba(56,189,248,0.55)';
-            ctx.lineWidth = 1.5;
-            ctx.beginPath();
-            ctx.arc(nx, ny, n.radius + 5, 0, Math.PI * 2);
+            ctx.moveTo(a.x, a.y);
+            ctx.quadraticCurveTo(ctrl.cx, ctrl.cy, b.x, b.y);
             ctx.stroke();
           }
 
-          ctx.fillStyle =
-            n.origin === 'kullanici'
-              ? '#E8A849'
-              : n.origin === 'metin'
-                ? '#38BDF8'
-                : n.origin === 'cikarim'
-                  ? '#818CF8'
-                  : dark
-                    ? '#CBD5E1'
-                    : '#334155';
-          ctx.beginPath();
-          ctx.arc(nx, ny, n.radius, 0, Math.PI * 2);
-          ctx.fill();
+          ctx.strokeStyle =
+            e.relation === 'opposite'
+              ? `rgba(244,63,94,${highlighted ? 0.85 : 0.35})`
+              : e.origin === 'cikarim'
+                ? `rgba(129,140,248,${baseAlpha * (dark ? 1.2 : 1.05)})`
+                : e.origin === 'otomatik' || e.relation === 'phonetic'
+                  ? `rgba(56,189,248,${baseAlpha * (dark ? 1.25 : 1.0)})`
+                  : highlighted
+                    ? `rgba(232,168,73,${0.82})`
+                    : dark
+                      ? `rgba(148,163,184,${baseAlpha})`
+                      : `rgba(15,23,42,${baseAlpha * 0.85})`;
 
-          if (n.radius >= 8 || isSelected || isHovered || isHot || nodes.length <= 50) {
-            ctx.font = `${isSelected || isHovered ? '600' : '500'} ${isSelected || isHovered ? 12 : 11}px "Plus Jakarta Sans", sans-serif`;
-            ctx.fillStyle = dark ? 'rgba(230,236,245,0.92)' : 'rgba(15,23,42,0.9)';
-            ctx.fillText(n.label, nx, ny - n.radius - 6);
+          if (e.origin === 'cikarim' || e.relation === 'phonetic') {
+            ctx.setLineDash([5, 5]);
+            ctx.lineDashOffset = -t * 9;
+          }
+          ctx.lineWidth = (highlighted ? 1.85 : 0.8 + e.myelination * 0.9);
+          ctx.beginPath();
+          ctx.moveTo(a.x, a.y);
+          ctx.quadraticCurveTo(ctrl.cx, ctrl.cy, b.x, b.y);
+          ctx.stroke();
+          ctx.setLineDash([]);
+        }
+
+        // 2. Render realistic bioluminescent action potentials & axon growth cones
+        const alivePulses: ActiveAnimPulse[] = [];
+        for (const p of pulsesRef.current) {
+          const effDur = Math.max(180, p.durationMs / speed);
+          const prog = (now - p.localStart) / effDur;
+          if (prog > 1.06) continue;
+          alivePulses.push(p);
+          if (prog < 0) continue;
+
+          const a = nodeMap.get(p.source);
+          const b = nodeMap.get(p.target);
+          if (!a || !b) continue;
+          const clamped = Math.min(1, prog);
+          const ctrl = getAxonControl(a.x, a.y, b.x, b.y, p.edgeId);
+
+          const colRGB =
+            p.kind === 'growth'
+              ? '246,196,109' // warm gold sprouting growth cone
+              : p.kind === 'inferred'
+                ? '129,140,248' // indigo transitive inference
+                : p.kind === 'ltp'
+                  ? '52,211,153' // emerald LTP reinforcement
+                  : '56,189,248'; // cerulean action potential spike
+
+          if (p.kind === 'growth') {
+            // Draw sprouting axon growing progressively from 0 -> clamped with branching filopodia
+            const segs = 18;
+            ctx.strokeStyle = `rgba(${colRGB},${0.88 * Math.min(1, glow)})`;
+            ctx.lineWidth = 2.4;
+            ctx.beginPath();
+            for (let s = 0; s <= segs; s++) {
+              const tt = (s / segs) * clamped;
+              const pt = evalQuad(a.x, a.y, ctrl.cx, ctrl.cy, b.x, b.y, tt);
+              if (s === 0) ctx.moveTo(pt.x, pt.y);
+              else ctx.lineTo(pt.x, pt.y);
+            }
+            ctx.stroke();
+
+            const tip = evalQuad(a.x, a.y, ctrl.cx, ctrl.cy, b.x, b.y, clamped);
+            ctx.fillStyle = `rgba(${colRGB},0.3)`;
+            ctx.beginPath();
+            ctx.arc(tip.x, tip.y, 11 * glow, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.fillStyle = '#FFFFFF';
+            ctx.beginPath();
+            ctx.arc(tip.x, tip.y, 3.2, 0, Math.PI * 2);
+            ctx.fill();
+          } else {
+            // Action potential comet tail along curved axon
+            const tailLen = 0.24;
+            const steps = 12;
+            for (let s = 0; s < steps; s++) {
+              const f0 = Math.max(0, clamped - (s / steps) * tailLen);
+              const f1 = Math.max(0, clamped - ((s + 1) / steps) * tailLen);
+              const p0 = evalQuad(a.x, a.y, ctrl.cx, ctrl.cy, b.x, b.y, f0);
+              const p1 = evalQuad(a.x, a.y, ctrl.cx, ctrl.cy, b.x, b.y, f1);
+              const fade = (1 - s / steps) * p.strength * Math.min(1, glow);
+              ctx.strokeStyle = `rgba(${colRGB},${fade * 0.9})`;
+              ctx.lineWidth = (1 - s / steps) * 3.8 + 0.6;
+              ctx.lineCap = 'round';
+              ctx.beginPath();
+              ctx.moveTo(p0.x, p0.y);
+              ctx.lineTo(p1.x, p1.y);
+              ctx.stroke();
+            }
+
+            // Crisp white-hot leading spike head
+            const head = evalQuad(a.x, a.y, ctrl.cx, ctrl.cy, b.x, b.y, clamped);
+            const hGrad = ctx.createRadialGradient(head.x, head.y, 0.5, head.x, head.y, 9 * glow);
+            hGrad.addColorStop(0, '#FFFFFF');
+            hGrad.addColorStop(0.35, `rgba(${colRGB},0.92)`);
+            hGrad.addColorStop(1, `rgba(${colRGB},0)`);
+            ctx.fillStyle = hGrad;
+            ctx.beginPath();
+            ctx.arc(head.x, head.y, 9 * glow, 0, Math.PI * 2);
+            ctx.fill();
+          }
+
+          // Trigger postsynaptic soma depolarization burst when spike reaches target
+          if (clamped >= 0.96) {
+            b.burst = Math.max(b.burst, p.strength);
           }
         }
+        pulsesRef.current = alivePulses;
+
+        // 3. Render multi-layered biological somas & dendritic spines
+        ctx.textAlign = 'center';
+        for (const n of nodes) {
+          const visible = isNodeVisible(n);
+          const alpha = visible ? 1 : 0.16;
+          const isSelected = n.id === selId;
+          const isHovered = n.id === hovId;
+          const isHot = activeSet.has(n.id) || st.lastSignalIds.includes(n.id) || n.burst > 0.08;
+          const breatheR = n.radius + Math.sin(t * 2.0 + n.phase) * 0.55;
+
+          const baseRGB =
+            n.origin === 'kullanici'
+              ? '232,168,73'
+              : n.origin === 'metin' || n.origin === 'paket'
+                ? '56,189,248'
+                : n.origin === 'cikarim'
+                  ? '129,140,248'
+                  : dark
+                    ? '203,213,225'
+                    : '51,65,85';
+
+          ctx.save();
+          ctx.globalAlpha = alpha;
+
+          // Subtle expanding depolarization wave ring
+          if (n.burst > 0.05) {
+            const ringR = breatheR + (1 - n.burst) * 26;
+            ctx.strokeStyle = `rgba(${baseRGB},${n.burst * 0.65})`;
+            ctx.lineWidth = 1.6;
+            ctx.beginPath();
+            ctx.arc(n.x, n.y, ringR, 0, Math.PI * 2);
+            ctx.stroke();
+          }
+
+          // Delicate dendritic spines on selected/hovered/active somas
+          if (isSelected || isHovered) {
+            ctx.strokeStyle = `rgba(${baseRGB},0.45)`;
+            ctx.lineWidth = 1;
+            for (let k = 0; k < 6; k++) {
+              const ang = n.phase + (k / 6) * Math.PI * 2 + t * 0.12;
+              const r0 = breatheR + 2;
+              const r1 = breatheR + 9;
+              ctx.beginPath();
+              ctx.moveTo(n.x + Math.cos(ang) * r0, n.y + Math.sin(ang) * r0);
+              ctx.lineTo(n.x + Math.cos(ang) * r1, n.y + Math.sin(ang) * r1);
+              ctx.stroke();
+            }
+          }
+
+          // Ambient cytoplasm halo
+          if (isSelected || isHovered || isHot) {
+            const halo = ctx.createRadialGradient(
+              n.x,
+              n.y,
+              breatheR * 0.3,
+              n.x,
+              n.y,
+              breatheR * (2.4 + n.burst * 0.8) * Math.min(1.25, glow),
+            );
+            halo.addColorStop(0, `rgba(${baseRGB},${0.35 + n.burst * 0.25})`);
+            halo.addColorStop(1, `rgba(${baseRGB},0)`);
+            ctx.fillStyle = halo;
+            ctx.beginPath();
+            ctx.arc(n.x, n.y, breatheR * (2.4 + n.burst * 0.8) * Math.min(1.25, glow), 0, Math.PI * 2);
+            ctx.fill();
+          }
+
+          // Layered biological soma sphere
+          const somaGrad = ctx.createRadialGradient(
+            n.x - breatheR * 0.3,
+            n.y - breatheR * 0.3,
+            1,
+            n.x,
+            n.y,
+            breatheR,
+          );
+          somaGrad.addColorStop(0, dark ? '#F8FAFC' : '#FFFFFF');
+          somaGrad.addColorStop(0.55, `rgba(${baseRGB},0.92)`);
+          somaGrad.addColorStop(1, `rgba(${baseRGB},0.55)`);
+          ctx.fillStyle = somaGrad;
+          ctx.beginPath();
+          ctx.arc(n.x, n.y, breatheR, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Outer lipid membrane rim
+          ctx.strokeStyle = isSelected
+            ? '#F6C46D'
+            : dark
+              ? 'rgba(255,255,255,0.28)'
+              : 'rgba(15,23,42,0.22)';
+          ctx.lineWidth = isSelected ? 2 : 1;
+          ctx.stroke();
+
+          if (visible && (breatheR >= 7.5 || isSelected || isHovered || isHot || nodes.length <= 58)) {
+            ctx.font = `${isSelected || isHovered ? '600' : '500'} ${isSelected || isHovered ? 12 : 11}px "Plus Jakarta Sans", sans-serif`;
+            ctx.fillStyle = dark ? 'rgba(230,236,245,0.94)' : 'rgba(15,23,42,0.92)';
+            ctx.fillText(n.label, n.x, n.y - breatheR - 7);
+          }
+
+          ctx.restore();
+        }
+
+        ctx.restore();
       }
 
       rafId = requestAnimationFrame(render);
@@ -624,6 +992,7 @@ export function NeuralButterflyCanvas({
       ro.disconnect();
       canvas.removeEventListener('pointermove', handlePointerMove);
       canvas.removeEventListener('pointerdown', handlePointerDown);
+      canvas.removeEventListener('wheel', handleWheel);
       window.removeEventListener('pointerup', handlePointerUp);
     };
   }, [mode, onSelectConcept]);
@@ -632,7 +1001,7 @@ export function NeuralButterflyCanvas({
     <canvas
       ref={canvasRef}
       className="w-full h-full block touch-none"
-      aria-label="Koza canlı sinir ağı ve dönüşüm görselleştirmesi"
+      aria-label="Koza canlı miyelinli nöral ağ ve dönüşüm görselleştirmesi"
     />
   );
 }

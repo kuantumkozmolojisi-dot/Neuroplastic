@@ -9,19 +9,25 @@ import {
 } from 'lucide-react';
 import {
   addManualRelation,
+  addResponseRule,
   applyFeedback,
   bulkTeachText,
   computeEvolution,
+  createBlankState,
   createInitialState,
   deleteConcept,
   deleteEdge,
+  deleteResponseRule,
+  fireConceptWave,
   generateAutonomousThought,
   importStateJSON,
+  installKnowledgePack,
   loadState,
   processUserInput,
   runSelfTrainingEpochs,
   saveState,
 } from './engine/kozaEngine';
+import {foldTurkish} from './engine/turkishNlp';
 import {KozaMemoryState, RelationType} from './engine/types';
 import {ChatView} from './components/ChatView';
 import {GraphView} from './components/GraphView';
@@ -72,7 +78,6 @@ export default function App() {
 
   const evolution = useMemo(() => computeEvolution(state), [state]);
 
-  // Sync dark mode class on <html>
   useEffect(() => {
     const root = document.documentElement;
     if (isDark) root.classList.add('dark');
@@ -86,12 +91,10 @@ export default function App() {
     if (metaTheme) metaTheme.setAttribute('content', isDark ? '#090C11' : '#F6F8FB');
   }, [isDark]);
 
-  // Persist entire brain locally after every change
   useEffect(() => {
     saveState(state);
   }, [state]);
 
-  // Gentle autonomous thought cycle when idle & autonomous mode enabled
   useEffect(() => {
     if (!state.autonomousMode) return;
     const timer = window.setInterval(() => {
@@ -104,20 +107,31 @@ export default function App() {
     return () => window.clearInterval(timer);
   }, [state.autonomousMode]);
 
-  const handleSendMessage = useCallback(
-    (text: string) => {
-      lastActivityRef.current = Date.now();
-      setState((prev) => {
-        const next = processUserInput(prev, text);
-        const lastMsg = next.messages[next.messages.length - 1];
-        if (next.voiceEnabled && lastMsg && lastMsg.role === 'koza') {
-          speakTurkish(lastMsg.text);
-        }
-        return next;
-      });
-    },
-    [],
-  );
+  const handleSendMessage = useCallback((text: string) => {
+    lastActivityRef.current = Date.now();
+    setState((prev) => {
+      const next = processUserInput(prev, text);
+      const lastMsg = next.messages[next.messages.length - 1];
+      if (next.voiceEnabled && lastMsg && lastMsg.role === 'koza') {
+        speakTurkish(lastMsg.text);
+      }
+      return next;
+    });
+  }, []);
+
+  const handleQuickLearnWord = useCallback((word: string): string | null => {
+    const clean = word.trim();
+    if (!clean) return null;
+    lastActivityRef.current = Date.now();
+    const id = foldTurkish(clean);
+    setState((prev) => processUserInput(prev, clean));
+    return id || null;
+  }, []);
+
+  const handleFireWave = useCallback((conceptId: string) => {
+    lastActivityRef.current = Date.now();
+    setState((prev) => fireConceptWave(prev, conceptId));
+  }, []);
 
   const handleFeedback = useCallback((msgId: string, rating: 'good' | 'bad') => {
     lastActivityRef.current = Date.now();
@@ -175,6 +189,27 @@ export default function App() {
     [],
   );
 
+  const handleInstallPack = useCallback((packId: string) => {
+    lastActivityRef.current = Date.now();
+    let result = {addedConcepts: 0, addedEdges: 0};
+    setState((prev) => {
+      const res = installKnowledgePack(prev, packId);
+      result = {addedConcepts: res.addedConcepts, addedEdges: res.addedEdges};
+      return res.state;
+    });
+    return result;
+  }, []);
+
+  const handleAddRule = useCallback((trigger: string, response: string) => {
+    lastActivityRef.current = Date.now();
+    setState((prev) => addResponseRule(prev, trigger, response));
+  }, []);
+
+  const handleDeleteRule = useCallback((ruleId: string) => {
+    lastActivityRef.current = Date.now();
+    setState((prev) => deleteResponseRule(prev, ruleId));
+  }, []);
+
   const handleDeleteConcept = useCallback((id: string) => {
     lastActivityRef.current = Date.now();
     setState((prev) => deleteConcept(prev, id));
@@ -197,6 +232,11 @@ export default function App() {
     setState(createInitialState());
   }, []);
 
+  const handleStartBlank = useCallback(() => {
+    lastActivityRef.current = Date.now();
+    setState(createBlankState());
+  }, []);
+
   const handleToggleAutonomous = useCallback(() => {
     setState((prev) => ({...prev, autonomousMode: !prev.autonomousMode}));
   }, []);
@@ -213,10 +253,8 @@ export default function App() {
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F6F8FB] text-[#0F172A] dark:bg-[#090C11] dark:text-[#E6ECF5] transition-colors">
-      {/* Top Bar Contract: 1 row, 3 zones, gap-8 */}
       <header className="sticky top-0 z-30 h-14 border-b border-slate-200 dark:border-slate-800/90 bg-[#F6F8FB]/90 dark:bg-[#090C11]/90 backdrop-blur-md">
         <div className="max-w-[1400px] mx-auto h-full px-4 md:px-6 flex items-center justify-between gap-8">
-          {/* Zone 1: Single-element brand wordmark */}
           <button
             type="button"
             onClick={() => setActiveTab('sohbet')}
@@ -225,7 +263,6 @@ export default function App() {
             Koza
           </button>
 
-          {/* Zone 2: 4 clean single-line navigation links */}
           <nav className="hidden md:flex items-center gap-7 text-sm font-medium">
             {NAV_ITEMS.map((item) => {
               const active = activeTab === item.id;
@@ -249,7 +286,6 @@ export default function App() {
             })}
           </nav>
 
-          {/* Zone 3: 1 primary action */}
           <div className="shrink-0">
             <PWAInstallButton
               compact
@@ -260,7 +296,6 @@ export default function App() {
         </div>
       </header>
 
-      {/* Main Content */}
       <main className="flex-1 max-w-[1400px] w-full mx-auto px-4 md:px-6 py-5 md:py-6 pb-24 md:pb-8 flex flex-col">
         {activeTab === 'sohbet' && (
           <ChatView
@@ -281,6 +316,8 @@ export default function App() {
             evolution={evolution}
             isDark={isDark}
             onAddRelation={handleAddRelation}
+            onQuickLearnWord={handleQuickLearnWord}
+            onFireWave={handleFireWave}
             onDeleteConcept={handleDeleteConcept}
             onDeleteEdge={handleDeleteEdge}
             onRunQuickTrain={handleQuickTrain}
@@ -292,9 +329,13 @@ export default function App() {
             onRunEpochs={handleRunEpochs}
             onBulkTeach={handleBulkTeach}
             onAddRelation={handleAddRelation}
+            onInstallPack={handleInstallPack}
+            onAddRule={handleAddRule}
+            onDeleteRule={handleDeleteRule}
             onDeleteConcept={handleDeleteConcept}
             onImportState={handleImportState}
             onResetState={handleResetState}
+            onStartBlank={handleStartBlank}
           />
         )}
         {activeTab === 'evrim' && (
@@ -306,7 +347,6 @@ export default function App() {
         )}
       </main>
 
-      {/* Quiet Footer with Theme Switch (keeps top header strictly 3-zone) */}
       <footer className="hidden md:block border-t border-slate-200 dark:border-slate-800/80">
         <div className="max-w-[1400px] mx-auto px-6 py-3 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
           <span>Koza · Tamamen yerel, sıfır dış API · Veriler yalnızca cihazınızda saklanır</span>
@@ -321,7 +361,6 @@ export default function App() {
         </div>
       </footer>
 
-      {/* Mobile Bottom Tab Bar (under 15% viewport height cap with header) */}
       <nav
         aria-label="Ana gezinme"
         className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-14 pb-safe border-t border-slate-200 dark:border-slate-800 bg-[#F6F8FB]/95 dark:bg-[#090C11]/95 backdrop-blur-md grid grid-cols-4 items-center"

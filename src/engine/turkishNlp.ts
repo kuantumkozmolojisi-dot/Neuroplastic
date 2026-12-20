@@ -242,3 +242,49 @@ export function estimateSentenceSentiment(text: string): number {
   if (hits === 0) return 0;
   return Math.max(-1, Math.min(1, score / Math.sqrt(hits)));
 }
+
+const VOWELS = new Set(['a', 'e', 'ı', 'i', 'o', 'ö', 'u', 'ü']);
+const BACK_VOWELS = new Set(['a', 'ı', 'o', 'u']);
+
+export function computePhoneticProfile(raw: string): {
+  syllables: number;
+  vowelRatio: number;
+  hasBackVowel: boolean;
+  length: number;
+  signature: string;
+} {
+  const clean = turkishLower(raw).replace(/[^a-zçğıöşü]/g, '');
+  let vowels = 0;
+  let backVowels = 0;
+  let sig = '';
+  for (const ch of clean) {
+    if (VOWELS.has(ch)) {
+      vowels++;
+      if (BACK_VOWELS.has(ch)) backVowels++;
+      sig += 'V';
+    } else {
+      sig += 'C';
+    }
+  }
+  const collapsedSig = sig.replace(/C+/g, 'C').replace(/V+/g, 'V');
+  return {
+    syllables: Math.max(1, vowels),
+    vowelRatio: clean.length > 0 ? Number((vowels / clean.length).toFixed(2)) : 0,
+    hasBackVowel: backVowels >= Math.max(1, Math.ceil(vowels / 2)),
+    length: clean.length,
+    signature: collapsedSig || 'C',
+  };
+}
+
+export function phoneticSimilarity(
+  a: {syllables: number; vowelRatio: number; hasBackVowel: boolean; length: number; signature: string},
+  b: {syllables: number; vowelRatio: number; hasBackVowel: boolean; length: number; signature: string},
+): number {
+  const sylDiff = Math.abs(a.syllables - b.syllables);
+  const sylScore = Math.max(0, 1 - sylDiff / 4);
+  const ratioScore = Math.max(0, 1 - Math.abs(a.vowelRatio - b.vowelRatio) * 2.2);
+  const harmonyScore = a.hasBackVowel === b.hasBackVowel ? 1 : 0.35;
+  const sigScore = normalizedSimilarity(a.signature, b.signature);
+  return Number((sylScore * 0.3 + ratioScore * 0.25 + harmonyScore * 0.2 + sigScore * 0.25).toFixed(3));
+}
+

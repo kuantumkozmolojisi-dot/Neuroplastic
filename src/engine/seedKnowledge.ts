@@ -1,5 +1,11 @@
 import {ConceptNode, RelationType, ResponseRule, SynapticEdge} from './types';
-import {buildCharNgramVector, estimateWordSentiment, foldTurkish, stemTurkish} from './turkishNlp';
+import {
+  buildCharNgramVector,
+  computePhoneticProfile,
+  estimateWordSentiment,
+  foldTurkish,
+  stemTurkish,
+} from './turkishNlp';
 
 interface SeedConcept {
   label: string;
@@ -111,9 +117,11 @@ export function buildSeedConcepts(now: number): Record<string, ConceptNode> {
       category: sc.category,
       frequency: 1,
       activation: 0,
+      membranePotential: 0,
       confidence: 0.72,
       sentiment: sc.sentiment ?? estimateWordSentiment(sc.label),
       vector: buildCharNgramVector(sc.label),
+      phonetic: computePhoneticProfile(sc.label),
       notes: [sc.note],
       origin: 'cekirdek',
       createdAt: now,
@@ -136,6 +144,7 @@ export function buildSeedEdges(concepts: Record<string, ConceptNode>, now: numbe
       relation: rel,
       weight,
       reinforcements: 1,
+      myelination: Math.min(0.95, 0.35 + weight * 0.55),
       origin: 'cekirdek',
       createdAt: now,
       lastActivatedAt: now,

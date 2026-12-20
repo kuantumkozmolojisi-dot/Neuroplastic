@@ -7,7 +7,8 @@ export type RelationType =
   | 'triggers'
   | 'has_part'
   | 'action'
-  | 'inferred';
+  | 'inferred'
+  | 'phonetic';
 
 export type StageId = 'yumurta' | 'larva' | 'tirtil' | 'koza' | 'kelebek';
 
@@ -29,6 +30,14 @@ export type IntentType =
   | 'single_word'
   | 'statement';
 
+export interface PhoneticProfile {
+  syllables: number;
+  vowelRatio: number;
+  hasBackVowel: boolean;
+  length: number;
+  signature: string;
+}
+
 export interface ConceptNode {
   id: string;
   label: string;
@@ -37,11 +46,13 @@ export interface ConceptNode {
   category: 'kavram' | 'duygu' | 'eylem' | 'varlik' | 'selam' | 'ozel' | 'tohum';
   frequency: number;
   activation: number;
+  membranePotential: number; // -0.2 to 1.5 real integrate-and-fire level
   confidence: number;
   sentiment: number; // -1 to 1
   vector: number[]; // 64-dim dense hybrid vector
+  phonetic?: PhoneticProfile;
   notes: string[];
-  origin: 'cekirdek' | 'kullanici' | 'metin' | 'cikarim';
+  origin: 'cekirdek' | 'kullanici' | 'metin' | 'cikarim' | 'paket';
   createdAt: number;
   lastSeenAt: number;
 }
@@ -53,9 +64,22 @@ export interface SynapticEdge {
   relation: RelationType;
   weight: number; // 0.05 to 1.0
   reinforcements: number;
-  origin: 'cekirdek' | 'kullanici' | 'cikarim' | 'egitim';
+  myelination: number; // 0..1 affects visual thickness & spike velocity
+  origin: 'cekirdek' | 'kullanici' | 'cikarim' | 'egitim' | 'otomatik' | 'paket';
   createdAt: number;
   lastActivatedAt: number;
+}
+
+export interface NeuralPulseEvent {
+  id: string;
+  edgeId: string;
+  source: string;
+  target: string;
+  startTime: number; // performance.now()-aligned timestamp or epoch ms
+  durationMs: number;
+  strength: number;
+  kind: 'spike' | 'growth' | 'ltp' | 'inferred';
+  hop: number;
 }
 
 export interface ResponseRule {
@@ -90,6 +114,7 @@ export interface ComprehensionTrace {
   usedRuleId?: string;
   taughtEdgeIds?: string[];
   recalledFromMemory: boolean;
+  neuralPathwayCount?: number;
 }
 
 export interface ChatMessage {
@@ -146,6 +171,7 @@ export interface KozaMemoryState {
   concepts: Record<string, ConceptNode>;
   edges: SynapticEdge[];
   rules: ResponseRule[];
+  installedPacks: string[];
   markovBigram: Record<string, Record<string, number>>;
   markovTrigram: Record<string, Record<string, number>>;
   messages: ChatMessage[];
@@ -161,4 +187,5 @@ export interface KozaMemoryState {
   voiceEnabled: boolean;
   lastSignalIds: string[];
   lastSignalTimestamp: number;
+  recentPulses: NeuralPulseEvent[];
 }
