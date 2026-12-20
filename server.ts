@@ -83,7 +83,22 @@ async function runOneBackgroundTick(): Promise<{ran: boolean; summary: string}> 
   workerBusy = true;
   try {
     const result = await orchestrateTaskStep(serverState, nextTask.id);
-    serverState = result.state;
+    // Merge concurrent queue edits (pause/resume/new tasks) made while research was awaiting the network.
+    const latestState = serverState;
+    const computedTasks = new Map((result.state.researchTasks || []).map((task) => [task.id, task]));
+    const latestTasks = latestState.researchTasks || [];
+    const mergedTasks = latestTasks.map((current) => {
+      const computed = computedTasks.get(current.id);
+      if (!computed) return current;
+      return current.pausedByUser
+        ? {...computed, status: 'duraklatildi' as const, pausedByUser: true}
+        : computed;
+    });
+    const latestIds = new Set(latestTasks.map((task) => task.id));
+    for (const computed of computedTasks.values()) {
+      if (!latestIds.has(computed.id)) mergedTasks.push(computed);
+    }
+    serverState = {...result.state, researchTasks: mergedTasks};
     const completedTask = (serverState.researchTasks || []).find((task) => task.id === nextTask.id);
     if (completedTask) {
       const modelResult = await requestResearchSynthesis({
