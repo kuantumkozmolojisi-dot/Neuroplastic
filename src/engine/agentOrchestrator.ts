@@ -322,7 +322,6 @@ export async function orchestrateTaskStep(
       ? task.topic
       : `${task.topic} ${pendingSub.replace(task.topic, '').trim()}`.trim();
   setStep(2, 'tamamlandi', `Hedef alt başlık: ${pendingSub}`, 2);
-  appendAgentRun(nextState, {agent: 'ana_ajan', taskId: task.id, topic: task.topic, action: 'Konu analizi ve görev planı', outcome: `${DOMAIN_LABELS[task.domain || 'biyoloji']} alanında ${task.subtopics.length} alt başlık planlandı.`, ok: true, durationMs: 4});
 
   // Step 3: Araştırma Ajanı executes real multi-source web adapters
   const s3Start = Date.now();
@@ -354,6 +353,7 @@ export async function orchestrateTaskStep(
     updatedAt: now,
   };
   consumeWebQueryQuota(nextState, task.adapters.length);
+  appendAgentRun(nextState, {agent: 'ana_ajan', taskId: task.id, topic: task.topic, action: 'Konu analizi ve görev planı', outcome: `${DOMAIN_LABELS[task.domain || 'biyoloji']} alanında ${task.subtopics.length} alt başlık planlandı.`, ok: true, durationMs: 4});
 
   const existingUrls = new Set(task.sources.map((s) => s.url));
   const uniqueNew = found.filter((s) => !existingUrls.has(s.url));
