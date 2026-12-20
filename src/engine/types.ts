@@ -415,7 +415,7 @@ export type KnowledgeDomainId =
   | 'bilgisayar'
   | 'dil';
 
-export type ResearchTaskStatus = 'planlandi' | 'calisiyor' | 'duraklatildi' | 'tamamlandi' | 'hata';
+export type ResearchTaskStatus = 'planlandi' | 'calisiyor' | 'duraklatildi' | 'tamamlandi' | 'hata' | 'iptal';
 
 export interface ResearchTask {
   id: string;
@@ -437,6 +437,7 @@ export interface ResearchTask {
   testAccuracy?: number;
   errorMessage?: string;
   pausedByUser?: boolean;
+  cancelledAt?: number;
   // Koza 4.5 orchestrator tracking, retries & timing
   activeAgent?: AgentRoleId;
   pipelineSteps?: AgentPipelineStep[];
