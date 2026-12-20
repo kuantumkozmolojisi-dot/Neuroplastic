@@ -164,7 +164,7 @@ async function createApp(): Promise<void> {
       ok: true,
       backend: 'koza-4.6',
       persistence: 'sqlite-wal',
-      backgroundWorkerActive: true,
+      backgroundWorkerActive: workerEnabled && Boolean(serverState.modelConfig?.allowAutonomousWebSearch),
       workerBusy,
       modelAvailable: Boolean(process.env.KOZA_MODEL_ENDPOINT && process.env.KOZA_MODEL_API_KEY && process.env.KOZA_MODEL_NAME),
       modelLabel: process.env.KOZA_MODEL_ENDPOINT && process.env.KOZA_MODEL_API_KEY && process.env.KOZA_MODEL_NAME
@@ -224,7 +224,7 @@ async function createApp(): Promise<void> {
       found = true;
       if (action === 'pause') return {...task, status: 'duraklatildi', pausedByUser: true, updatedAt: Date.now()};
       if (action === 'resume') return {...task, status: 'planlandi', pausedByUser: false, errorMessage: undefined, updatedAt: Date.now()};
-      if (action === 'retry') return {...task, status: 'planlandi', pausedByUser: false, attempts: (task.attempts || 0) + 1, errorMessage: undefined, nextRetryAt: undefined, updatedAt: Date.now()};
+      if (action === 'retry') return {...task, status: 'planlandi', pausedByUser: false, errorMessage: undefined, nextRetryAt: undefined, updatedAt: Date.now()};
       const priority = Number(req.body?.priority);
       if (!Number.isFinite(priority)) return task;
       return {...task, priority: Math.max(1, Math.min(5, priority)), updatedAt: Date.now()};
@@ -240,7 +240,7 @@ async function createApp(): Promise<void> {
     if (!task) { res.status(404).json({error: 'Görev bulunamadı.'}); return; }
     // Keep the audit trail: cancellation is represented as a paused task with an explicit reason.
     serverState.researchTasks = (serverState.researchTasks || []).map((item) =>
-      item.id === id ? {...item, status: 'duraklatildi', pausedByUser: true, errorMessage: 'Kullanıcı tarafından iptal edildi.', updatedAt: Date.now()} : item,
+      item.id === id ? {...item, status: 'iptal', pausedByUser: true, cancelledAt: Date.now(), errorMessage: 'Kullanıcı tarafından iptal edildi.', updatedAt: Date.now()} : item,
     );
     await persistState(serverState);
     res.json({ok: true, cancelled: true});
