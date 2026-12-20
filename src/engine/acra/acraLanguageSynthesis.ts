@@ -208,19 +208,6 @@ export function compareWordsLexicalAndSemantic(
         ? `"${cleanA}" ve "${cleanB}" ortak kökten türemiştir; türetme eki anlamı değiştirebildiği için eş anlamlı sayılmaz.`
         : `"${cleanA}" ve "${cleanB}" aynı sözcüğün çekimli biçimleri olarak değerlendirilir.`,
     };
-  }
-    return {
-      wordA: cleanA,
-      wordB: cleanB,
-      rootA,
-      rootB,
-      relationType: 'ayni_kok',
-      isEquivalentMeaning: false,
-      confidence: 96,
-      explanation: `"${cleanA}" ve "${cleanB}" aynı kök/lemma ile bağlantılıdır; ancak kök ortaklığı tek başına eş anlamlı olduklarını kanıtlamaz.`,
-    };
-  }
-
   // Check synonym dictionary
   const isSynonym = SYNONYM_GROUPS.some(
     (grp) =>

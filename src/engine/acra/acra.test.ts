@@ -555,6 +555,19 @@ describe('BAŞLİDER ACRA 1.0 — Otonom Bilişsel Çekirdek ve Doğrulama Testl
 
   it('22. Taramacı v5.6 kelimeleri hızla listeler/dağıtır ve Sözüm v5.6 bu niteliklerden mantıklı cümle kurar', () => {
     const mem = createInitialAcraMemory();
+    mem.semantic.facts.push({
+      id: 'test-elma-definition',
+      subject: 'elma',
+      relation: 'definition_fact',
+      object: 'Elma gülgiller familyasından tatlı, besleyici ve sert dokulu bir meyvedir.',
+      polarity: 1,
+      quantifier: 'tekil',
+      rawText: 'Elma gülgiller familyasından tatlı, besleyici ve sert dokulu bir meyvedir.',
+      source: 'semantik_bellek',
+      evidenceIds: ['topic:elma', 'test-fixture'],
+      confidence: 1,
+      auditStatus: 'onaylandi',
+    });
     const rapid = runRapidWordIndexAndDispatch({
       input: 'Elma hakkında bilgi ver',
       topic: 'Elma',
