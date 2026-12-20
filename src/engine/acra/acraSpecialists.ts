@@ -391,8 +391,12 @@ export function runAcraSpecialists(params: {
       }
     }
 
-    // Focus concept for Turkish SOV Sentence Construction
-    const quotedSingle = input.match(/["""'']([^"""'']{2,24})["""'']/);
+    // Focus concept for Turkish SOV Sentence Construction.
+    // Quoted comparison terms (e.g. "sözcük" and "kelime") must not steal
+    // the sentence topic when the prompt also names a separate concept ("akıl").
+    const quotedTerms = [...input.matchAll(/["""'']([^"""'']{2,24})["""'']/g)].map((match) => match[1].trim());
+    const comparisonTerms = new Set(detectedPairs.flat().map((word) => normalizeEntityKey(word)));
+    const quotedFocus = quotedTerms.find((term) => !comparisonTerms.has(normalizeEntityKey(term)));
     const focusTerms = tokenizeRaw(input).filter(
       (w) =>
         w.length >= 3 &&
@@ -402,7 +406,7 @@ export function runAcraSpecialists(params: {
         ),
     );
     const focusConcept =
-      quotedSingle?.[1] ||
+      quotedFocus ||
       (detectedPairs.length > 0 ? detectedPairs[0][0] : focusTerms[focusTerms.length - 1]) ||
       perception.entities[0] ||
       'bilgi';
