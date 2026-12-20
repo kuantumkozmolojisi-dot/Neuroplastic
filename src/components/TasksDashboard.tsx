@@ -359,7 +359,7 @@ export function TasksDashboard(props: TasksDashboardProps) {
                   }`}
                 />
                 {backendHealth.connected && backendHealth.backgroundWorkerActive
-                  ? 'Yerel Arka Plan Sunucusu Aktif (7/24 görev işçisi çalışıyor)'
+                  ? 'Backend görev işçisi hazır (sunucu süreci çalışırken)'
                   : 'Tarayıcı Modu (Statik barındırmada görevler yalnızca sekme açıkken yürütülür)'}
               </span>
               <span className="text-slate-300 dark:text-slate-700">|</span>
