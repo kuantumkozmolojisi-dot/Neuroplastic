@@ -45,6 +45,7 @@ import {AutomationPanel} from './AutomationPanel';
 import {MicroBrainCommandConsole} from './MicroBrainCommandConsole';
 import {AcraBasliderConsole} from './AcraBasliderConsole';
 import {ChatView} from './ChatView';
+import {MiniCodeTerminal} from './MiniCodeTerminal';
 import type {
   AcraLiveProgress,
   AcraMemoryState,
@@ -59,7 +60,7 @@ interface TasksDashboardProps {
   backendHealth: BackendHealthStatus;
   runningTaskId: string | null;
   autoRunEnabled: boolean;
-  requestedMode?: 'acra' | 'overview' | 'hierarchy' | 'chat';
+  requestedMode?: 'acra' | 'overview' | 'hierarchy' | 'chat' | 'code';
   onToggleAutoRun: () => void;
   onCreateTask: (topic: string, adapters: WebAdapterId[]) => void;
   onPlanAutonomous10: () => void;
@@ -167,7 +168,7 @@ export function TasksDashboard(props: TasksDashboardProps) {
     requestedMode = 'acra',
   } = props;
 
-  const [mode, setMode] = useState<'acra' | 'overview' | 'hierarchy' | 'chat'>(requestedMode);
+  const [mode, setMode] = useState<'acra' | 'overview' | 'hierarchy' | 'chat' | 'code'>(requestedMode);
   useEffect(() => {
     setMode(requestedMode);
   }, [requestedMode]);
@@ -306,6 +307,21 @@ export function TasksDashboard(props: TasksDashboardProps) {
               <span className="absolute left-0 right-0 -bottom-[13px] h-[2px] bg-[#E8A849]" />
             )}
           </button>
+          <button
+            type="button"
+            onClick={() => setMode('code')}
+            className={`relative pb-1 inline-flex items-center gap-1.5 font-medium whitespace-nowrap cursor-pointer transition-colors ${
+              mode === 'code'
+                ? 'text-slate-900 dark:text-white'
+                : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            <span className="font-mono text-xs text-[#E8A849]">Py</span>
+            <span>Kod Terminali</span>
+            {mode === 'code' && (
+              <span className="absolute left-0 right-0 -bottom-[13px] h-[2px] bg-[#E8A849]" />
+            )}
+          </button>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
@@ -364,6 +380,8 @@ export function TasksDashboard(props: TasksDashboardProps) {
           onToggleAutonomous={props.onToggleAutonomous}
           onToggleVoice={props.onToggleVoice}
         />
+      ) : mode === 'code' ? (
+        <MiniCodeTerminal />
       ) : (
         <>
           {/* Clean Unified 4-Column Executive Telemetry Bar */}

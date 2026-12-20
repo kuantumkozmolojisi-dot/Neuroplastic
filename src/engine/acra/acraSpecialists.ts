@@ -83,6 +83,8 @@ export function runAcraSpecialists(params: {
     bus.publish(cycle, 'uzman_raporu', contrib0.agentName, contrib0.summary);
   }
 
+
+
   // Specialist 1: Logic & Consistency Auditor Expert
   if (
     shouldRun(
