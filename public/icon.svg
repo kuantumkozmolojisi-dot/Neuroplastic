@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <rect width="512" height="512" rx="112" fill="#090C11" />
+  <circle cx="256" cy="256" r="184" stroke="#1E293B" stroke-width="2" />
+  <!-- Left upper wing -->
+  <path
+    d="M250 248 C210 156, 118 112, 92 156 C70 194, 128 242, 246 258 Z"
+    fill="url(#amberWing)"
+    fill-opacity="0.92"
+  />
+  <!-- Right upper wing -->
+  <path
+    d="M262 248 C302 156, 394 112, 420 156 C442 194, 384 242, 266 258 Z"
+    fill="url(#skyWing)"
+    fill-opacity="0.92"
+  />
+  <!-- Left lower wing -->
+  <path
+    d="M248 266 C188 268, 124 316, 146 362 C164 398, 224 366, 252 282 Z"
+    fill="#E8A849"
+    fill-opacity="0.52"
+  />
+  <!-- Right lower wing -->
+  <path
+    d="M264 266 C324 268, 388 316, 366 362 C348 398, 288 366, 260 282 Z"
+    fill="#38BDF8"
+    fill-opacity="0.52"
+  />
+  <!-- Neural wing nodes -->
+  <circle cx="156" cy="186" r="6" fill="#090C11" />
+  <circle cx="356" cy="186" r="6" fill="#090C11" />
+  <circle cx="182" cy="322" r="5" fill="#F8FAFC" fill-opacity="0.85" />
+  <circle cx="330" cy="322" r="5" fill="#F8FAFC" fill-opacity="0.85" />
+  <path d="M156 186 L256 248 L356 186" stroke="#F8FAFC" stroke-opacity="0.35" stroke-width="2" />
+  <!-- Body & Antennae -->
+  <rect x="249" y="196" width="14" height="128" rx="7" fill="#E6ECF5" />
+  <path d="M252 196 C244 164, 228 144, 212 138" stroke="#E6ECF5" stroke-width="4" stroke-linecap="round" />
+  <path d="M260 196 C268 164, 284 144, 300 138" stroke="#E6ECF5" stroke-width="4" stroke-linecap="round" />
+  <circle cx="210" cy="137" r="5" fill="#E8A849" />
+  <circle cx="302" cy="137" r="5" fill="#38BDF8" />
+  <defs>
+    <linearGradient id="amberWing" x1="92" y1="140" x2="250" y2="258" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#F6C46D" />
+      <stop offset="1" stop-color="#D9822B" />
+    </linearGradient>
+    <linearGradient id="skyWing" x1="420" y1="140" x2="262" y2="258" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#7DD3FC" />
+      <stop offset="1" stop-color="#0284C7" />
+    </linearGradient>
+  </defs>
+</svg>
