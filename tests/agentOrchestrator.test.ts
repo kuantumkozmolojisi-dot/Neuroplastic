@@ -18,15 +18,13 @@ test('all nine specialist roles have explicit execution contracts', () => {
 
 test('queue orders by priority and excludes explicitly paused tasks', () => {
   const state = createInitialState();
-  const normal = createResearchTask('Normal task', 'kullanici', 2, ['wikipedia_tr']);
-  const urgent = createResearchTask('Urgent task', 'kullanici', 5, ['wikipedia_tr']);
-  const paused = createResearchTask('Paused task', 'kullanici', 5, ['wikipedia_tr']);
-  paused.status = 'duraklatildi';
-  paused.pausedByUser = true;
+  const normal = {...createResearchTask('Normal task', 'kullanici', 2, ['wikipedia_tr']), id: 'normal-task', updatedAt: 1};
+  const urgent = {...createResearchTask('Urgent task', 'kullanici', 5, ['wikipedia_tr']), id: 'urgent-task', updatedAt: 2};
+  const paused = {...createResearchTask('Paused task', 'kullanici', 5, ['wikipedia_tr']), id: 'paused-task', status: 'duraklatildi' as const, pausedByUser: true, updatedAt: 0};
   state.researchTasks = [normal, paused, urgent];
-  assert.equal(getNextRunnableTask(state)?.id, urgent.id);
+  assert.equal(getNextRunnableTask(state)?.topic, 'Urgent task');
   urgent.pausedByUser = true;
-  assert.equal(getNextRunnableTask(state)?.id, normal.id);
+  assert.equal(getNextRunnableTask(state)?.topic, 'Normal task');
 });
 
 test('one orchestrated research step executes and records all nine agent roles', async () => {
