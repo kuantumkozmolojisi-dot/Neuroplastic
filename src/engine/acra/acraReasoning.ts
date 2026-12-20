@@ -618,6 +618,30 @@ export function runAbductiveEngine(params: {
           entry.allRules.push(rule);
         }
         causeMap.set(rule.antecedent.object, entry);
+
+        // Multi-hop abductive trace: if another rule X -> antecedent exists, propose X as deeper root cause
+        for (const upstreamRule of combinedRules) {
+          if (upstreamRule.id === rule.id || (upstreamRule.kind !== 'kosul' && upstreamRule.kind !== 'nedensellik')) {
+            continue;
+          }
+          if (clauseMatches(rule.antecedent.object, upstreamRule.consequent.object)) {
+            const rootEntry = causeMap.get(upstreamRule.antecedent.object) || {
+              rule: upstreamRule,
+              matchedFacts: [],
+              allRules: [],
+            };
+            if (!rootEntry.matchedFacts.some((f) => f.id === obs.id)) {
+              rootEntry.matchedFacts.push(obs);
+            }
+            if (!rootEntry.allRules.some((r) => r.id === upstreamRule.id)) {
+              rootEntry.allRules.push(upstreamRule);
+            }
+            if (!rootEntry.allRules.some((r) => r.id === rule.id)) {
+              rootEntry.allRules.push(rule);
+            }
+            causeMap.set(upstreamRule.antecedent.object, rootEntry);
+          }
+        }
       }
     }
   }
@@ -625,7 +649,7 @@ export function runAbductiveEngine(params: {
   const results: AcraInferenceRecord[] = [];
   let seq = 1;
   const ranked = Array.from(causeMap.entries()).sort(
-    (a, b) => b[1].matchedFacts.length - a[1].matchedFacts.length,
+    (a, b) => b[1].matchedFacts.length - a[1].matchedFacts.length || b[1].allRules.length - a[1].allRules.length,
   );
 
   for (const [cause, info] of ranked.slice(0, 4)) {

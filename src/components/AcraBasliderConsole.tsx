@@ -24,6 +24,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import {
+  AcraLiveProgress,
   AcraMemoryState,
   AcraSessionResult,
   AutonomousKnowledgeTrace,
@@ -39,6 +40,7 @@ interface AcraBasliderConsoleProps {
   sessions: AcraSessionResult[];
   knowledgeTraces: AutonomousKnowledgeTrace[];
   running: boolean;
+  liveProgress?: AcraLiveProgress | null;
   onRunAcra: (input: string, selectedAgentIds?: string[]) => void;
   onRunAutonomousAcra: (
     input: string,
@@ -107,6 +109,7 @@ export function AcraBasliderConsole({
   sessions,
   knowledgeTraces,
   running,
+  liveProgress,
   onRunAcra,
   onRunAutonomousAcra,
   onResetAcraMemory,
@@ -120,6 +123,7 @@ export function AcraBasliderConsole({
   const [showAgentPicker, setShowAgentPicker] = useState(false);
   const [showPipelineDetail, setShowPipelineDetail] = useState(false);
   const [showGatekeeperDetail, setShowGatekeeperDetail] = useState(false);
+  const [showRapidWordMap, setShowRapidWordMap] = useState(true);
   const [pickedAgentIds, setPickedAgentIds] = useState<string[]>([]);
   const [expandedAgentId, setExpandedAgentId] = useState<string | null>(null);
   const [copiedAnswer, setCopiedAnswer] = useState(false);
@@ -220,7 +224,9 @@ export function AcraBasliderConsole({
               Başlider Bilişsel Çekirdek
             </h1>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Her yanıt zorunlu olarak <span className="font-medium text-slate-700 dark:text-slate-200">Mizan-G v6.0</span> kapısından geçmeden verilmez; 10 adlandırılmış uzman ajan canlı iş birliği yapar.
+              Bilinmeyen konularda anında &ldquo;Ben bunu bilmiyorum, bunu öğrenmeliyim&rdquo; deyip otonom araştırır;{' '}
+              <span className="font-medium text-slate-700 dark:text-slate-200">Taramacı v5.5</span> kelimeleri dağıtır,{' '}
+              <span className="font-medium text-slate-700 dark:text-slate-200">Mizan-G v6.0</span> kapıdan geçirir.
             </p>
           </div>
 
@@ -427,7 +433,63 @@ export function AcraBasliderConsole({
       </section>
 
       {activeSubTab === 'reasoning' && (
-        activeSession ? (
+        <>
+          {running && liveProgress && (
+            <section className="rounded-xl border border-[#E8A849]/60 bg-white dark:bg-[#10151E] overflow-hidden">
+              <div className="px-5 py-3.5 md:px-6 border-b border-slate-200/80 dark:border-slate-800/80 flex flex-wrap items-center justify-between gap-3 bg-amber-50/50 dark:bg-amber-950/20">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Loader2 className="w-4 h-4 animate-spin text-[#D9822B] dark:text-[#E8A849] shrink-0" />
+                  <div className="min-w-0">
+                    <div className="text-xs font-mono uppercase tracking-wider text-[#D9822B] dark:text-[#E8A849]">
+                      Canlı Otonom Döngü · Yenileme Gerektirmez
+                    </div>
+                    <div className="text-sm font-semibold text-slate-900 dark:text-white truncate">
+                      {liveProgress.honestStatement}
+                    </div>
+                  </div>
+                </div>
+                {liveProgress.missingForAgentName && (
+                  <span className="text-[11px] font-mono text-slate-600 dark:text-slate-300">
+                    Hedef: {liveProgress.missingForAgentName}
+                  </span>
+                )}
+              </div>
+
+              <div className="px-5 py-3.5 md:px-6 grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+                {liveProgress.steps.map((st, idx) => (
+                  <div key={idx} className="space-y-1">
+                    <div className="flex items-center gap-1.5 font-semibold text-slate-900 dark:text-white">
+                      {st.status === 'tamamlandi' ? (
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                      ) : st.status === 'uyari' ? (
+                        <AlertCircle className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                      ) : (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-[#38BDF8] shrink-0" />
+                      )}
+                      <span>{st.title}</span>
+                    </div>
+                    <div className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed pl-5">
+                      {st.detail}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {liveProgress.rapidWordMap && (
+                <div className="px-5 py-3 md:px-6 border-t border-slate-200/80 dark:border-slate-800/80 bg-slate-50/50 dark:bg-[#0D121A] text-xs space-y-1">
+                  <div className="font-semibold text-slate-900 dark:text-white">
+                    Taramacı v5.5 Canlı Sözcük Dağıtımı ({liveProgress.rapidWordMap.uniqueWordsListed} kelime · {liveProgress.rapidWordMap.elapsedMs} ms)
+                  </div>
+                  <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                    Kavramlar: {liveProgress.rapidWordMap.buckets.kavramlar.slice(0, 6).join(', ')} · Özellikler:{' '}
+                    {liveProgress.rapidWordMap.buckets.ozellikler.slice(0, 5).join(', ') || '—'}
+                  </div>
+                </div>
+              )}
+            </section>
+          )}
+
+          {activeSession ? (
           <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
             {/* Primary 8-Column Direct Answer + Collapsible Trace & Proof */}
             <section className="xl:col-span-8 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#10151E] overflow-hidden">
@@ -436,7 +498,7 @@ export function AcraBasliderConsole({
                   <div className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
                     {activeSession.plan.cyclesRun} döngü · {activeSession.durationMs} ms ·{' '}
                     {activeTrace?.triggeredResearch
-                      ? `Otonom Web + Depo (${activeTrace.sourcesFound.length} kaynak)`
+                      ? `Otonom Web + Taramacı + Depo (${activeTrace.sourcesFound.length} kaynak)`
                       : 'Yerel & Semantik Bellek'}
                   </div>
                   <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
@@ -467,10 +529,84 @@ export function AcraBasliderConsole({
                 </div>
               </div>
 
+              {/* Explicit "Ben bunu bilmiyorum → Öğrendim" Banner When Auto-Researched */}
+              {activeTrace &&
+                activeTrace.finalSession.sessionId === activeSession.sessionId &&
+                activeTrace.ignoranceReport && (
+                  <div className="px-5 py-3 md:px-6 border-b border-slate-200/80 dark:border-slate-800/80 bg-amber-50/40 dark:bg-amber-950/15 text-xs space-y-0.5">
+                    <div className="font-semibold text-slate-900 dark:text-white">
+                      1. İlk Durum: {activeTrace.ignoranceReport.honestStatement}
+                    </div>
+                    <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                      2. Otomasyon Tamamlandı: {activeTrace.sourcesFound.length} kaynak hızlıca tarandı → Taramacı{' '}
+                      {activeTrace.rapidWordMap?.uniqueWordsListed ?? 0} kelimeyi listeledi ve dağıttı → Doğrulandı ve aşağıda yanıtlandı.
+                    </div>
+                  </div>
+                )}
+
               {/* Direct Synthesized Answer First (Zero Buried Text) */}
               <div className="p-5 md:p-6 bg-slate-50/70 dark:bg-[#0D121A] border-b border-slate-200/80 dark:border-slate-800/80 text-sm leading-relaxed text-slate-900 dark:text-slate-100 whitespace-pre-line">
                 {activeSession.finalAnswer}
               </div>
+
+              {/* Taramacı v5.5 — Rapid Word Listing & Specialist Dispatch Matrix */}
+              {activeTrace?.rapidWordMap &&
+                activeTrace.finalSession.sessionId === activeSession.sessionId && (
+                  <div className="border-b border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-[#10151E]">
+                    <div className="px-5 py-3 md:px-6 flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <div className="font-semibold text-slate-900 dark:text-white">
+                        {activeTrace.rapidWordMap.codename} ({activeTrace.rapidWordMap.version}) · Hızlı Kelime Listeleme & Dağıtım
+                        <span className="ml-2 font-mono font-normal text-slate-500 dark:text-slate-400 tabular-nums">
+                          {activeTrace.rapidWordMap.uniqueWordsListed} sözcük · {activeTrace.rapidWordMap.elapsedMs} ms
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setShowRapidWordMap((v) => !v)}
+                        className="inline-flex items-center gap-1 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                      >
+                        <span>{showRapidWordMap ? 'Kelimeleri Gizle' : 'Kelimeleri Göster'}</span>
+                        {showRapidWordMap ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                      </button>
+                    </div>
+                    {showRapidWordMap && (
+                      <div className="border-t border-slate-200/70 dark:border-slate-800/70 px-5 py-3 md:px-6 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
+                        <div>
+                          <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                            Kavramlar → Özlem
+                          </div>
+                          <div className="mt-1 text-slate-800 dark:text-slate-200 leading-relaxed">
+                            {activeTrace.rapidWordMap.buckets.kavramlar.join(', ') || '—'}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                            Özellikler → Sözüm
+                          </div>
+                          <div className="mt-1 text-slate-800 dark:text-slate-200 leading-relaxed">
+                            {activeTrace.rapidWordMap.buckets.ozellikler.join(', ') || '—'}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                            Eylemler → Harf
+                          </div>
+                          <div className="mt-1 text-slate-800 dark:text-slate-200 leading-relaxed">
+                            {activeTrace.rapidWordMap.buckets.eylemler.join(', ') || '—'}
+                          </div>
+                        </div>
+                        <div>
+                          <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                            Mantık & Nicel → Pusula / Sayman
+                          </div>
+                          <div className="mt-1 text-slate-800 dark:text-slate-200 leading-relaxed">
+                            {activeTrace.rapidWordMap.buckets.mantikVeNicel.join(', ') || '—'}
+                          </div>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )}
 
               {/* Mandatory Gatekeeper Mizan-G v6.0 Inspection Band */}
               {activeSession.gatekeeper && (
@@ -753,7 +889,7 @@ export function AcraBasliderConsole({
 
                 <div className="p-5 md:px-6 space-y-1.5">
                   <div className="flex items-center justify-between">
-                    <span className="font-semibold text-slate-900 dark:text-white">Metabiliş & Öğrenme</span>
+                    <span className="font-semibold text-slate-900 dark:text-white">Düşünme & Metabiliş Zinciri</span>
                     <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400">
                       Kalibrasyon %{activeSession.metacognition.calibrationScore}
                     </span>
@@ -761,7 +897,15 @@ export function AcraBasliderConsole({
                   <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
                     {activeSession.metacognition.selfCritique}
                   </p>
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {activeSession.metacognition.thoughtSteps &&
+                    activeSession.metacognition.thoughtSteps.length > 0 && (
+                      <ul className="pt-1 space-y-0.5 text-[11px] text-slate-600 dark:text-slate-300">
+                        {activeSession.metacognition.thoughtSteps.map((ts, idx) => (
+                          <li key={idx}>• {ts}</li>
+                        ))}
+                      </ul>
+                    )}
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400 pt-0.5">
                     {activeSession.learningDelta.note}
                   </div>
                 </div>
@@ -866,10 +1010,11 @@ export function AcraBasliderConsole({
               Başlamak için yukarıdan bir soru yazın veya &ldquo;Hızlı Dene&rdquo; düğmelerinden birine tıklayın.
             </p>
             <p>
-              Örneğin <strong>&ldquo;Elma nedir?&rdquo;</strong> yazdığınızda Başlider önce bilmediğini söyler, gerçek webden araştırır, Depo &amp; Doğrulama ile ayırır ve net yanıtı sunar.
+              Örneğin <strong>&ldquo;Elma nedir?&rdquo;</strong> yazdığınızda Başlider anında &ldquo;Ben bunu bilmiyorum, bunu öğrenmeliyim&rdquo; der; yenilemeye gerek kalmadan araştırır, Taramacı kelimeleri listeler/dağıtır ve Mizan-G onaylı yanıtı sunar.
             </p>
           </section>
-        )
+          )}
+        </>
       )}
 
       {activeSubTab === 'depot' && (

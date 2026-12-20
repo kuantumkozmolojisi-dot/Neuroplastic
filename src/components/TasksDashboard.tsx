@@ -46,6 +46,7 @@ import {MicroBrainCommandConsole} from './MicroBrainCommandConsole';
 import {AcraBasliderConsole} from './AcraBasliderConsole';
 import {ChatView} from './ChatView';
 import type {
+  AcraLiveProgress,
   AcraMemoryState,
   AcraSessionResult,
   AutonomousKnowledgeTrace,
@@ -105,6 +106,7 @@ interface TasksDashboardProps {
   acraSessions: AcraSessionResult[];
   knowledgeTraces: AutonomousKnowledgeTrace[];
   acraRunning: boolean;
+  acraLiveProgress?: AcraLiveProgress | null;
   onRunAcra: (input: string, selectedAgentIds?: string[]) => void;
   onRunAutonomousAcra: (
     input: string,
@@ -337,6 +339,7 @@ export function TasksDashboard(props: TasksDashboardProps) {
           sessions={props.acraSessions}
           knowledgeTraces={props.knowledgeTraces}
           running={props.acraRunning}
+          liveProgress={props.acraLiveProgress}
           onRunAcra={props.onRunAcra}
           onRunAutonomousAcra={props.onRunAutonomousAcra}
           onResetAcraMemory={props.onResetAcraMemory}

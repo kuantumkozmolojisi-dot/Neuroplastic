@@ -19,14 +19,24 @@ export const ACRA_AGENT_PROFILES: Record<string, AcraAgentProfile> = {
       'Hiçbir yanıt bu ajandan geçmeden verilmez; yüklemsiz kırık cümleleri, konu dışı bellek sızıntılarını ve çelişkileri yakalayıp onarmadan çıkışı onaylamaz.',
     tier: 'kapici',
   },
+  'acra-uzman-taramaci': {
+    id: 'acra-uzman-taramaci',
+    codename: 'Taramacı',
+    version: 'v5.5',
+    name: 'Taramacı · Hızlı Kelime Listeleme & Dağıtım Ajanı',
+    roleTitle: 'Anlık Sözcük Tarama & Yetkili Dağıtımı',
+    scope:
+      'Metin ve kaynaklardaki kelimeleri milisaniyeler içinde kavram, özellik, eylem ve mantık/nicel sınıflarına listeler ve doğrudan yetkili uzmanlara dağıtır.',
+    tier: 'dil_anlam',
+  },
   'acra-uzman-sentez': {
     id: 'acra-uzman-sentez',
     codename: 'Derinöz',
-    version: 'v5.2',
+    version: 'v5.5',
     name: 'Derinöz · Sentez & Doğrudan Cevap Uzmanı',
     roleTitle: 'Anlam Sentezi & Net Yanıt',
     scope:
-      'Araştırma ve bellek olgularını konu ilgisine göre süzer, yarım kalan kırıntıları eler ve doğrudan net Türkçe tanım kurar.',
+      'Araştırma, kelime listesi ve bellek olgularını konu ilgisine göre süzer, yarım kalan kırıntıları eler ve doğrudan net Türkçe tanım kurar.',
     tier: 'dil_anlam',
   },
   'acra-uzman-yuksek-mantik': {
@@ -36,7 +46,7 @@ export const ACRA_AGENT_PROFILES: Record<string, AcraAgentProfile> = {
     name: 'Kıraç · Yüksek Mantık & Eşdeğerlik Uzmanı',
     roleTitle: 'Üst Düzey Mantık & Karşı-Örnek',
     scope:
-      'Karşıt-olumlu yasalar, eksik kural köprüsü teşhisi, totoloji/döngü sınaması, gerekli-yeterli koşul ayrımı ve karşı-örnek denetimi.',
+      'Karşıt-olumlu yasalar, eksik kural köprüsü teşhisi, çift yönlü gerek-yeter koşul ayrımı, ters yanılgı denetimi ve karşı-örnek sınaması.',
     tier: 'cekim_mantik',
   },
   'acra-uzman-mantik': {
@@ -46,17 +56,17 @@ export const ACRA_AGENT_PROFILES: Record<string, AcraAgentProfile> = {
     name: 'Pusula · Biçimsel Mantık & Tutarlılık Uzmanı',
     roleTitle: 'Kıyas, Tersleme & Gizli Öncül',
     scope:
-      'Kategorik kıyas, Modus Tollens terslemesi, seçenek eleme, gizli varsayım tespiti ve kural zinciri geçerlilik puanlaması.',
+      'Kategorik kıyas, Modus Tollens terslemesi, seçenek eleme, gizli öncül tespiti ve çapraz kural tutarlılık matrisi.',
     tier: 'cekim_mantik',
   },
   'acra-uzman-cumle': {
     id: 'acra-uzman-cumle',
     codename: 'Sözüm',
-    version: 'v5.1',
+    version: 'v5.5',
     name: 'Sözüm · Sözcük Doğrulama & Cümle İnşa Uzmanı',
-    roleTitle: 'Özdeşlik & Mantıklı Özne-Yüklem İnşası',
+    roleTitle: 'Özdeşlik & Akıcı Özne-Yüklem İnşası',
     scope:
-      'Sözcüklerin biçim/kök/eş-zıt anlam özdeşliğini doğrular; her kavram için yüklemi tam, mantıklı Türkçe Özne-Tümleç-Yüklem cümleleri kurar.',
+      'Sözcüklerin biçim/kök/eş-zıt anlam özdeşliğini doğrular; Taramacı kelime haritasından yararlanarak çok katmanlı, mantıklı Türkçe cümleler kurar.',
     tier: 'dil_anlam',
   },
   'acra-uzman-anlam': {
@@ -113,6 +123,7 @@ export const ACRA_AGENT_PROFILES: Record<string, AcraAgentProfile> = {
 
 export const SPECIALIST_CATALOG_ORDERED: AcraAgentProfile[] = [
   ACRA_AGENT_PROFILES['acra-ajan-kapici'],
+  ACRA_AGENT_PROFILES['acra-uzman-taramaci'],
   ACRA_AGENT_PROFILES['acra-uzman-sentez'],
   ACRA_AGENT_PROFILES['acra-uzman-yuksek-mantik'],
   ACRA_AGENT_PROFILES['acra-uzman-mantik'],

@@ -55,11 +55,23 @@ export function evaluateMetacognition(params: {
     calibration -= 15;
     epistemicWarnings.push('Aşırı güven riski: doğrulanmış çoklu çıkarım olmadan yüksek güven beyan edildi.');
   }
+  if (novelDeductive >= 2 && audit.passed) {
+    calibration += 4;
+  }
   calibration = Math.max(25, Math.min(99, calibration));
+
+  const thoughtSteps: string[] = [
+    `1. Veri & Öncül Envanteri: ${board.propositions.length} önerme ve ${board.rules.length} kural üzerinden ${board.specialistContributions.length} uzman görüşü toplandı.`,
+    `2. Çıkarım & Hipotez Sınaması: ${novelDeductive} kesin tümdengelim, ${assumptionCount} varsayım/aday açıklama değerlendirildi.`,
+    `3. Denetim & Çelişki Taraması: ${audit.passed ? 'Çelişki saptanmadı; tüm kanıtlar geçti.' : `${audit.rejectedIds.length} sorunlu iddia bloklandı.`}`,
+    `4. Kör Nokta & Döngü Kontrolü: ${blindSpots.length === 0 ? 'Kritik kör nokta yok.' : blindSpots.join(' ')} (Döngü koruması: ${plan.loopGuardTriggered ? 'Devreye girdi' : `${plan.cyclesRun} döngüde yakınsadı`}).`,
+  ];
+
+  const confidenceRationale = `Kalibrasyon %${calibration}: ${novelDeductive} onaylı tümdengelim + %${claimedConfidence} beyan edilen güven − ${unresolvedGaps} açık boşluk.`;
 
   const selfCritique =
     epistemicWarnings.length === 0 && blindSpots.length === 0
-      ? `Öz-değerlendirme dengeli (%${calibration} kalibrasyon): varsayımlar sınandı, kanıt zinciri denetimden geçti.`
+      ? `Öz-değerlendirme dengeli (%${calibration} kalibrasyon): ${thoughtSteps[1]} Kanıt zinciri denetimden geçti.`
       : `Öz-eleştiri (%${calibration} kalibrasyon): ${[...epistemicWarnings, ...blindSpots].join(' ')}`;
 
   return {
@@ -68,6 +80,8 @@ export function evaluateMetacognition(params: {
     epistemicWarnings,
     blindSpots,
     loopRiskDetected: plan.loopGuardTriggered,
+    thoughtSteps,
+    confidenceRationale,
     selfCritique,
   };
 }

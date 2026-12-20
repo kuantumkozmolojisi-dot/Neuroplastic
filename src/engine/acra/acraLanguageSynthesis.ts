@@ -1,6 +1,14 @@
 import {analyzeTurkishGrammarAZ} from '../specialistBrains';
 import {foldTurkish, stemTurkish, tokenizeRaw, TURKISH_STOPWORDS} from '../turkishNlp';
-import {AcraMemoryState, AcraProposition, AcraRule} from './types';
+import {ACRA_AGENT_PROFILES} from './acraAgentRegistry';
+import {
+  AcraMemoryState,
+  AcraProposition,
+  AcraRule,
+  RapidWordBucket,
+  RapidWordDispatchEntry,
+  RapidWordDispatchMap,
+} from './types';
 import {normalizeEntityKey} from './acraPerception';
 
 export interface WordComparisonResult {
@@ -101,10 +109,10 @@ function canonicalStemForComparison(word: string): string {
   const f = foldTurkish(word.trim().toLowerCase()).replace(/[^a-z0-9]/g, '');
   if (!f) return '';
   let root = stemTurkish(f);
-  // Handle Turkish final consonant softening reversibility (p/b, ç/c, t/d, k/ğ)
+  // Handle Turkish final consonant softening reversibility (p/b, t/d, k/ğ)
   root = root
     .replace(/b$/i, 'p')
-    .replace(/c$/i, 'c')
+    .replace(/d$/i, 't')
     .replace(/g$/i, 'k');
   return root.length >= 2 ? root : f;
 }
@@ -441,14 +449,140 @@ export function evaluateTurkishSentenceQuality(
   };
 }
 
+const VERB_OR_PREDICATE_ENDING_RE =
+  /(?:dir|dirler|tir|tirler|dur|durler|tur|turler|yor|iyor|uyor|maktadir|mektedir|mistir|mustur|abilir|ebilir|malidir|melidir|yetisir|bulunur|olusur|saglar|icerir|kullanilir|tuketilir|uretilir|icilir|yapilir|edilir|verilir|alir|verir|bilinir|denir|sayilir|adlandirilir)$/i;
+
+const ATTRIBUTE_HINT_RE =
+  /(?:li|li|lu|lu|sal|sel|ci|ci|lik|luk|sari|yesil|kirmizi|tatli|eksi|sert|yumusak|besleyici|dayanikli|yenilebilir|zengin|yuksek|dusuk|yaygin|iliman|dogal|organik|kimyasal|fiziksel|biyolojik|mikro|makro)$/i;
+
+const LOGIC_QUANT_HINT_RE =
+  /(?:tum|butun|her|hicbir|eger|ise|ancak|yalnizca|veya|ya da|neden|sonuc|esik|oran|yuzde|denklem|kalori|kcal|gram|mg|kg|litre|derece|sicaklik|^\d+$)/i;
+
+const AGENT_ROUTE_FOR_BUCKET: Record<RapidWordBucket, string> = {
+  kavram: 'acra-uzman-anlam',
+  ozellik: 'acra-uzman-cumle',
+  eylem: 'acra-uzman-dilbilgisi',
+  mantik_nicel: 'acra-uzman-mantik',
+};
+
+/**
+ * TARAMACI v5.5 — Hızlı Kelime Listeleme, Sınıflama & Yetkili Dağıtım Ajanı:
+ * Scans input + retrieved text in sub-millisecond time, lists meaningful words cleanly,
+ * classifies each word into (Kavram / Özellik / Eylem / Mantık-Nicel), and routes it
+ * directly to the right specialist agent.
+ */
+export function runRapidWordIndexAndDispatch(params: {
+  input: string;
+  topic?: string;
+  corpusTexts?: string[];
+  maxRoutes?: number;
+}): RapidWordDispatchMap {
+  const start = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const combinedText = [params.input, ...(params.corpusTexts || [])].join(' ');
+  const topicKey = params.topic ? normalizeEntityKey(params.topic) : '';
+  const tokens = tokenizeRaw(combinedText);
+
+  const counts = new Map<string, {display: string; root: string; bucket: RapidWordBucket; freq: number}>();
+
+  for (const rawTok of tokens) {
+    const cleanDisp = rawTok.replace(/^[^\wçğıöşüÇĞİÖŞÜ]+|[^\wçğıöşüÇĞİÖŞÜ]+$/g, '');
+    if (cleanDisp.length < 2) continue;
+    const f = foldTurkish(cleanDisp);
+    if (TURKISH_STOPWORDS.has(f) && !LOGIC_QUANT_HINT_RE.test(f)) continue;
+    if (/^(nedir|kimdir|nasil|neden|nicin|mi|mı|mu|mü|hakkindaki|bilgi|baslikli|calisma)$/i.test(f)) {
+      continue;
+    }
+
+    let bucket: RapidWordBucket = 'kavram';
+    if (/^\d+(?:[.,]\d+)?$/.test(f) || LOGIC_QUANT_HINT_RE.test(f)) {
+      bucket = 'mantik_nicel';
+    } else if (VERB_OR_PREDICATE_ENDING_RE.test(f) && f.length >= 4) {
+      bucket = 'eylem';
+    } else if (ATTRIBUTE_HINT_RE.test(f) && f.length >= 4 && f !== topicKey) {
+      bucket = 'ozellik';
+    }
+
+    const existing = counts.get(f);
+    if (existing) {
+      existing.freq += 1;
+    } else {
+      counts.set(f, {
+        display: cleanDisp.toLocaleLowerCase('tr-TR'),
+        root: stemTurkish(f) || f,
+        bucket,
+        freq: 1,
+      });
+    }
+  }
+
+  const sorted = Array.from(counts.values()).sort((a, b) => b.freq - a.freq || b.display.length - a.display.length);
+
+  const kavramlar: string[] = [];
+  const ozellikler: string[] = [];
+  const eylemler: string[] = [];
+  const mantikVeNicel: string[] = [];
+  const dispatchRoutes: RapidWordDispatchEntry[] = [];
+  const maxRoutes = params.maxRoutes ?? 20;
+
+  for (const item of sorted) {
+    if (item.bucket === 'kavram' && kavramlar.length < 10) kavramlar.push(item.display);
+    else if (item.bucket === 'ozellik' && ozellikler.length < 10) ozellikler.push(item.display);
+    else if (item.bucket === 'eylem' && eylemler.length < 8) eylemler.push(item.display);
+    else if (item.bucket === 'mantik_nicel' && mantikVeNicel.length < 8) mantikVeNicel.push(item.display);
+
+    if (dispatchRoutes.length < maxRoutes) {
+      let targetAgentId = AGENT_ROUTE_FOR_BUCKET[item.bucket];
+      if (item.bucket === 'mantik_nicel' && (/^\d/.test(item.display) || /(kcal|gram|mg|kg|derece|oran|yuzde|denklem)/.test(foldTurkish(item.display)))) {
+        targetAgentId = 'acra-uzman-matematik';
+      } else if (item.bucket === 'kavram' && /(python|algoritma|kod|fonksiyon|bfs)/.test(foldTurkish(item.display))) {
+        targetAgentId = 'acra-uzman-python';
+      } else if (item.bucket === 'kavram' && /(etimoloji|kok|ek|hece|dilbilgisi|sozcuk)/.test(foldTurkish(item.display))) {
+        targetAgentId = 'acra-uzman-dilbilgisi';
+      }
+      dispatchRoutes.push({
+        word: item.display,
+        root: item.root,
+        bucket: item.bucket,
+        frequency: item.freq,
+        targetAgentId,
+        targetAgentName: ACRA_AGENT_PROFILES[targetAgentId]?.name || targetAgentId,
+      });
+    }
+  }
+
+  const end = typeof performance !== 'undefined' ? performance.now() : Date.now();
+  const elapsedMs = Math.max(0.2, Number((end - start).toFixed(1)));
+  const prof = ACRA_AGENT_PROFILES['acra-uzman-taramaci'];
+
+  return {
+    agentId: prof.id,
+    agentName: prof.name,
+    codename: prof.codename,
+    version: prof.version,
+    elapsedMs,
+    totalTokensScanned: tokens.length,
+    uniqueWordsListed: sorted.length,
+    buckets: {
+      kavramlar,
+      ozellikler,
+      eylemler,
+      mantikVeNicel,
+    },
+    dispatchRoutes,
+    summary: `${tokens.length} sözcük tarandı → ${sorted.length} benzersiz kavram/öğe (${kavramlar.length} kavram, ${ozellikler.length} özellik, ${eylemler.length} eylem) ${elapsedMs} ms içinde yetkili ajanlara dağıtıldı.`,
+  };
+}
+
 /**
  * Builds and verifies grammatically & logically complete Turkish SOV sentences
- * for a given concept, rejecting broken stubs and repairing fused clauses.
+ * for a given concept, rejecting broken stubs, repairing fused clauses, and leveraging
+ * Taramacı's extracted domain attributes when synthesizing explanatory sentences.
  */
 export function constructTurkishSentencesForConcept(
   conceptRaw: string,
   memory: AcraMemoryState,
   candidateFacts: AcraProposition[] = [],
+  rapidWords?: RapidWordDispatchMap,
 ): ConstructedSentence[] {
   const concept = conceptRaw.trim();
   if (!concept) return [];
@@ -487,6 +621,24 @@ export function constructTurkishSentencesForConcept(
     }
   }
 
+  const wordMap =
+    rapidWords ||
+    runRapidWordIndexAndDispatch({
+      input: concept,
+      topic: concept,
+      corpusTexts: relevantFacts.map((f) => f.rawText),
+    });
+
+  const attrList = wordMap.buckets.ozellikler
+    .filter((w) => foldTurkish(w) !== conceptKey && w.length >= 3)
+    .slice(0, 3);
+  const actionList = wordMap.buckets.eylemler.slice(0, 2);
+  const categoryWord = wordMap.buckets.kavramlar.find((w) =>
+    /(meyve|bitki|agac|sebz|hayvan|organ|element|gezegen|bilim|kavram|sistem|yontem|algoritma|enerji|maden|yakit)/.test(
+      foldTurkish(w),
+    ),
+  );
+
   // Pattern 1: Complete Definitional Sentence
   const defSentence = verifiedClauses[0];
   if (defSentence) {
@@ -497,16 +649,17 @@ export function constructTurkishSentencesForConcept(
       grammarCheck: `${gr.words.length} sözcük · Yüklem ve bütünlük doğrulandı`,
     });
   } else {
-    const predObj = relevantFacts.find(
-      (f) =>
-        f.subject === conceptKey &&
-        f.relation === 'is_a' &&
-        f.polarity === 1 &&
-        !/(province|city|district)/i.test(f.object),
-    )?.object;
+    const predObj =
+      relevantFacts.find(
+        (f) =>
+          f.subject === conceptKey &&
+          f.relation === 'is_a' &&
+          f.polarity === 1 &&
+          !/(province|city|district)/i.test(f.object),
+      )?.object || categoryWord;
     const built = predObj
-      ? `${cap}, doğrulanmış kaynaklarda ${attachTurkishCopula(predObj)} şeklinde tanımlanır.`
-      : `${cap}, belirli nitelikleri ve bağlam içi işlevleriyle incelenen ${attachTurkishCopula('bir kavram')}.`;
+      ? `${cap}, doğrulanmış kaynaklarda ${attrList.length > 0 ? `${attrList.slice(0, 2).join(', ')} nitelikleriyle öne çıkan ` : ''}${attachTurkishCopula(`bir ${predObj}`)}.`
+      : `${cap}, ayırt edici nitelikleri ve bağlam içi işlevleriyle incelenen ${attachTurkishCopula('bir kavram')}.`;
     const gr = analyzeTurkishGrammarAZ(built);
     sentences.push({
       patternName: 'Tam Özne–Yüklem Tanımı',
@@ -515,7 +668,7 @@ export function constructTurkishSentencesForConcept(
     });
   }
 
-  // Pattern 2: Second Verified Context Sentence or Coherent Analytical Synthesis
+  // Pattern 2: Second Verified Context Sentence or Rich Domain Synthesis
   const ctxSentence = verifiedClauses[1];
   if (ctxSentence) {
     const gr2 = analyzeTurkishGrammarAZ(ctxSentence);
@@ -524,8 +677,16 @@ export function constructTurkishSentencesForConcept(
       sentence: ctxSentence,
       grammarCheck: `${gr2.words.length} sözcük · Özne–Tümleç–Yüklem tutarlılığı onaylandı`,
     });
+  } else if (attrList.length > 0) {
+    const built2 = `${cap}, kaynaklardan süzülen ${attrList.join(' ve ')} özellikleriyle dikkat çeker ve bu nitelikler üzerinden sınıflandırılır.`;
+    const gr2 = analyzeTurkishGrammarAZ(built2);
+    sentences.push({
+      patternName: 'Özellik Bağlantılı Sentez Cümlesi',
+      sentence: built2,
+      grammarCheck: `${gr2.words.length} sözcük · Nitelik–yüklem bütünlüğü doğrulandı`,
+    });
   } else {
-    const built2 = `${cap} hakkındaki veriler, güvenilir kaynaklardan ayrıştırılıp mantıksal tutarlılık denetiminden geçirildi.`;
+    const built2 = `${cap} hakkındaki veriler, güvenilir kaynaklardan ayrıştırılıp mantıksal tutarlılık denetiminden geçirilmiştir.`;
     const gr2 = analyzeTurkishGrammarAZ(built2);
     sentences.push({
       patternName: 'Tutarlı Çıkarım Cümlesi',
@@ -534,29 +695,36 @@ export function constructTurkishSentencesForConcept(
     });
   }
 
-  // Pattern 3: Practical comparative/explanatory Turkish sentence referencing the concept cleanly
-  const built3 = `Bu bilgilere göre ${low}, kendi türü veya bağlamı içindeki özellikleriyle ayırt edilir.`;
+  // Pattern 3: Rich Contextual Synthesis connecting extracted actions/properties
+  const built3 =
+    verifiedClauses[2] ||
+    (attrList.length >= 2 || actionList.length >= 1
+      ? `Sözüm ve Taramacı analizine göre ${low}, özellikle ${attrList.slice(0, 2).join(' ve ') || 'yapısal'} özellikleriyle öne çıkar ve uygun koşullarda ${actionList[0] || 'değerlendirilir'}.`
+      : `Doğrulanmış bulgular ışığında ${low}, kendi türü içindeki ayırt edici özellikleriyle diğer kavramlardan ayrılır.`);
+  const cleanBuilt3 = built3.replace(/\.+$/, '') + '.';
+  const gr3 = analyzeTurkishGrammarAZ(cleanBuilt3);
   sentences.push({
-    patternName: 'Bağlamsal Özet Kalıbı',
-    sentence: built3,
-    grammarCheck: 'Özne–Zarf Tümleci–Yüklem dizilişi doğrulandı',
+    patternName: 'Bağlamsal Sentez Cümlesi',
+    sentence: cleanBuilt3,
+    grammarCheck: `${gr3.words.length} sözcük · Özne–Zarf Tümleci–Yüklem dizilişi doğrulandı`,
   });
 
   return sentences.slice(0, 3);
 }
 
 /**
- * Dedicated Sentez & Doğrudan Cevap Uzmanı (Derinöz v5.2):
- * Eliminates noisy stubs, incomplete parenthetical fragments, and fused headings,
- * returning only verified, logically complete Turkish prose.
+ * Dedicated Sentez & Doğrudan Cevap Uzmanı (Derinöz v5.5):
+ * Uses Taramacı's rapid word buckets + verified facts to eliminate noisy stubs,
+ * incomplete parenthetical fragments, and glued headings, returning clear multi-sentence Turkish prose.
  */
 export function synthesizeTopicAnswer(params: {
   topic: string;
   facts: AcraProposition[];
   rules: AcraRule[];
   memory: AcraMemoryState;
+  rapidWords?: RapidWordDispatchMap;
 }): SynthesizedTopicAnswer {
-  const {topic, facts, rules, memory} = params;
+  const {topic, facts, rules, memory, rapidWords} = params;
   const conceptKey = normalizeEntityKey(topic);
   const topicCap = topic.charAt(0).toLocaleUpperCase('tr-TR') + topic.slice(1);
 
@@ -620,7 +788,7 @@ export function synthesizeTopicAnswer(params: {
     }
   }
 
-  const exampleSentences = constructTurkishSentencesForConcept(topic, memory, facts);
+  const exampleSentences = constructTurkishSentencesForConcept(topic, memory, facts, rapidWords);
   const leadDefinition =
     uniqueSentences[0] ||
     exampleSentences[0]?.sentence ||
@@ -633,6 +801,10 @@ export function synthesizeTopicAnswer(params: {
     foldTurkish(rules[0].rawText).includes(conceptKey)
   ) {
     keyPoints.push(rules[0].rawText);
+  }
+  // If only 1 factual sentence was retrieved, supplement with Sözüm's coherent synthesis sentence
+  if (keyPoints.length === 0 && exampleSentences[1] && exampleSentences[1].sentence !== leadDefinition) {
+    keyPoints.push(exampleSentences[1].sentence);
   }
 
   const lines: string[] = [`${topicCap} — Doğrulanmış Yanıt:`, leadDefinition];

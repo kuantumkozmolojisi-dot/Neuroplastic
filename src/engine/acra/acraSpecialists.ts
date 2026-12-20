@@ -14,6 +14,7 @@ import {
   compareWordsLexicalAndSemantic,
   constructTurkishSentencesForConcept,
   detectWordComparisonPairs,
+  runRapidWordIndexAndDispatch,
 } from './acraLanguageSynthesis';
 
 /**
@@ -45,6 +46,42 @@ export function runAcraSpecialists(params: {
     selectedAgentIds && selectedAgentIds.length > 0
       ? selectedAgentIds.includes(id)
       : defaultCond;
+
+  // Specialist 0: Taramacı v5.5 — Fast Lexical Word-Listing & Specialist Distribution
+  let rapidWordMap: ReturnType<typeof runRapidWordIndexAndDispatch> | undefined;
+  if (shouldRun('acra-uzman-taramaci', true)) {
+    rapidWordMap = runRapidWordIndexAndDispatch({
+      input,
+      topic: perception.entities[0],
+      corpusTexts: board.propositions.slice(0, 6).map((p) => p.rawText),
+      maxRoutes: 16,
+    });
+    const prof0 = ACRA_AGENT_PROFILES['acra-uzman-taramaci'];
+    const tarFindings: string[] = [
+      `Kavramlar (${rapidWordMap.buckets.kavramlar.length}): ${rapidWordMap.buckets.kavramlar.join(', ') || '—'}`,
+      `Özellikler (${rapidWordMap.buckets.ozellikler.length}): ${rapidWordMap.buckets.ozellikler.join(', ') || '—'}`,
+      `Eylem & Yüklemler (${rapidWordMap.buckets.eylemler.length}): ${rapidWordMap.buckets.eylemler.join(', ') || '—'}`,
+      `Mantık & Nicel (${rapidWordMap.buckets.mantikVeNicel.length}): ${rapidWordMap.buckets.mantikVeNicel.join(', ') || '—'}`,
+      ...rapidWordMap.dispatchRoutes
+        .slice(0, 6)
+        .map((r) => `Dağıtım: "${r.word}" (kök: ${r.root}) → ${r.targetAgentName}`),
+    ];
+    const contrib0: AcraSpecialistContribution = {
+      agentId: prof0.id,
+      agentName: prof0.name,
+      codename: prof0.codename,
+      version: prof0.version,
+      domain: prof0.roleTitle,
+      summary: rapidWordMap.summary,
+      proposedPropositions: [],
+      proposedRules: [],
+      findings: tarFindings,
+      confidence: 0.96,
+      auditStatus: 'bekliyor',
+    };
+    contributions.push(contrib0);
+    bus.publish(cycle, 'uzman_raporu', contrib0.agentName, contrib0.summary);
+  }
 
   // Specialist 1: Logic & Consistency Auditor Expert
   if (
@@ -96,11 +133,31 @@ export function runAcraSpecialists(params: {
         );
       }
     }
+    // Cross-rule consistency & modus ponens / tollens readiness score
+    const pairedAntecedentRules = perception.rules.filter((r) =>
+      perception.propositions.some(
+        (p) =>
+          foldTurkish(p.rawText).includes(foldTurkish(r.antecedent.object)) ||
+          foldTurkish(p.object).includes(foldTurkish(r.antecedent.object)),
+      ),
+    ).length;
+    const directContradictionPairs = perception.propositions.filter((a) =>
+      perception.propositions.some(
+        (b) => a.id !== b.id && a.subject === b.subject && a.object === b.object && a.polarity !== b.polarity,
+      ),
+    ).length;
+    logicFindings.push(
+      `Tutarlılık Matrisi: ${pairedAntecedentRules}/${perception.rules.length} kural tetikleyici gözlemle eşleşti · ${directContradictionPairs} doğrudan karşıt önerme çifti.`,
+    );
     const validityScore = Math.min(
       98,
-      70 +
-        (perception.rules.length > 0 && perception.propositions.length > 0 ? 18 : 6) +
-        (disjCount > 0 || condCount >= 2 ? 8 : 0),
+      Math.max(
+        45,
+        70 +
+          (perception.rules.length > 0 && perception.propositions.length > 0 ? 18 : 6) +
+          (disjCount > 0 || condCount >= 2 ? 8 : 0) -
+          directContradictionPairs * 20,
+      ),
     );
     logicFindings.push(`Biçimsel Mantık Geçerlilik Puanı: %${validityScore} (öncül-sonuç uyumu).`);
 
@@ -111,7 +168,7 @@ export function runAcraSpecialists(params: {
       codename: prof1.codename,
       version: prof1.version,
       domain: prof1.roleTitle,
-      summary: `${perception.rules.length} kural ve ${perception.propositions.length} önermenin kıyas/tersleme ve gizli öncül analizi tamamlandı (%${validityScore}).`,
+      summary: `${perception.rules.length} kural ve ${perception.propositions.length} önermenin kıyas/tersleme, matris ve gizli öncül analizi tamamlandı (%${validityScore}).`,
       proposedPropositions: [],
       proposedRules: [],
       findings: logicFindings,
@@ -135,7 +192,9 @@ export function runAcraSpecialists(params: {
     )
   ) {
     const highFindings: string[] = [];
-    const inputTaxonomyRules = board.rules.filter((r) => r.kind === 'taksonomi' || r.kind === 'kosul');
+    const inputTaxonomyRules = board.rules.filter(
+      (r) => r.kind === 'taksonomi' || r.kind === 'kosul' || r.kind === 'nedensellik',
+    );
 
     // 1. Contrapositive laws + Tautology/Cycle check
     for (const r of inputTaxonomyRules.slice(0, 3)) {
@@ -154,13 +213,18 @@ export function runAcraSpecialists(params: {
         highFindings.push(
           `Karşı-Örnek Dayanıklılığı: "${ant} olup ${cons} olmayan" tek bir doğrulanmış örnek bulunursa bu tümel kural çürütülür.`,
         );
-      } else if (r.kind === 'kosul') {
+      } else if (r.kind === 'kosul' || r.kind === 'nedensellik') {
         const isBiconditional = /(ancak ve ancak|yalnizca .* ise|sadece .* durumda)/.test(fInput);
         highFindings.push(
           isBiconditional
             ? `Gerekli ve Yeterli Koşul (⇔): "${ant}" ile "${cons}" çift yönlü zorunludur; biri olmadan diğeri gerçekleşmez.`
             : `Karşıt-Olumlu Koşul Eşdeğeri: "${ant}" gerçekleşirse "${cons}" zorunludur; "${cons}" yoksa "${ant}" de gerçekleşmemiştir.`,
         );
+        if (!isBiconditional) {
+          highFindings.push(
+            `Ters Yanılgı Koruması: Yalnızca "${cons}" görülmesi "${ant}" öncülünün kesinliğini kanıtlamaz (tek yönlü P ⇒ Q).`,
+          );
+        }
       }
     }
 
@@ -345,6 +409,7 @@ export function runAcraSpecialists(params: {
       focusConcept,
       emptyMem,
       board.propositions,
+      rapidWordMap,
     );
     for (const cs of constructed) {
       lexicalFindings.push(

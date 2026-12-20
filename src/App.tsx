@@ -110,7 +110,12 @@ import {
   runPresidentForemanWorkers,
   spawnCustomMicroAgent,
 } from './engine/microBrainHierarchy';
-import {AcraMemoryState, AcraSessionResult, AutonomousKnowledgeTrace} from './engine/acra/types';
+import {
+  AcraLiveProgress,
+  AcraMemoryState,
+  AcraSessionResult,
+  AutonomousKnowledgeTrace,
+} from './engine/acra/types';
 import {
   createInitialAcraMemory,
   loadAcraMemoryFromIndexedDB,
@@ -216,6 +221,7 @@ export default function App() {
   const [acraSessions, setAcraSessions] = useState<AcraSessionResult[]>([]);
   const [knowledgeTraces, setKnowledgeTraces] = useState<AutonomousKnowledgeTrace[]>([]);
   const [acraRunning, setAcraRunning] = useState<boolean>(false);
+  const [acraLiveProgress, setAcraLiveProgress] = useState<AcraLiveProgress | null>(null);
   const acraHydratedRef = useRef<boolean>(false);
   const [backendHealth, setBackendHealth] = useState<BackendHealthStatus>({
     connected: false,
@@ -901,10 +907,26 @@ export default function App() {
       if (acraRunning) return;
       lastActivityRef.current = Date.now();
       setAcraRunning(true);
+      setAcraLiveProgress({
+        input,
+        stage: 'algilaniyor',
+        honestStatement: 'Bellek ve uzman alanları taranıyor...',
+        whyUnknown: [],
+        steps: [
+          {
+            title: 'Algılama & Semantik Bellek Kontrolü',
+            detail: `"${input}" sorusu için mevcut doğrulanmış bilgiler kontrol ediliyor.`,
+            status: 'calisiyor',
+          },
+        ],
+      });
       try {
         const trace = await runAutonomousKnowledgePipeline(input, acraMemoryRef.current, {
           selectedAgentIds: options?.selectedAgentIds,
           forceResearch: options?.forceResearch,
+          onProgress: (prog) => {
+            setAcraLiveProgress(prog);
+          },
         });
         acraMemoryRef.current = trace.finalSession.memoryAfter;
         setAcraMemory(trace.finalSession.memoryAfter);
@@ -912,6 +934,7 @@ export default function App() {
         setKnowledgeTraces((prev) => [trace, ...prev].slice(0, 20));
       } finally {
         setAcraRunning(false);
+        setAcraLiveProgress(null);
       }
     },
     [acraRunning],
@@ -1315,6 +1338,7 @@ export default function App() {
             acraSessions={acraSessions}
             knowledgeTraces={knowledgeTraces}
             acraRunning={acraRunning}
+            acraLiveProgress={acraLiveProgress}
             onRunAcra={handleRunAcra}
             onRunAutonomousAcra={handleRunAutonomousAcra}
             onResetAcraMemory={handleResetAcraMemory}

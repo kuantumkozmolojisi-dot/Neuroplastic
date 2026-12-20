@@ -93,7 +93,7 @@ function makeSourceId(prefix: string, seed: string): string {
   return `${prefix}-${(h >>> 0).toString(36)}`;
 }
 
-async function fetchWithTimeout(url: string, timeoutMs = 8000): Promise<Response> {
+async function fetchWithTimeout(url: string, timeoutMs = 4200): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
@@ -108,7 +108,7 @@ async function fetchWithTimeout(url: string, timeoutMs = 8000): Promise<Response
  */
 export async function searchOpenAlex(query: string, limit = 3): Promise<WebSourceRecord[]> {
   const url = `https://api.openalex.org/works?search=${encodeURIComponent(query)}&per-page=${limit}&select=id,title,publication_year,cited_by_count,doi,authorships,primary_location,abstract_inverted_index`;
-  const res = await fetchWithTimeout(url, 9000);
+  const res = await fetchWithTimeout(url, 4200);
   if (!res.ok) throw new Error(`OpenAlex HTTP ${res.status}`);
   const data = (await res.json()) as {
     results?: Array<{
@@ -171,7 +171,7 @@ export async function searchOpenAlex(query: string, limit = 3): Promise<WebSourc
  */
 export async function searchCrossref(query: string, limit = 2): Promise<WebSourceRecord[]> {
   const url = `https://api.crossref.org/works?query=${encodeURIComponent(query)}&rows=${limit}`;
-  const res = await fetchWithTimeout(url, 9000);
+  const res = await fetchWithTimeout(url, 4200);
   if (!res.ok) throw new Error(`Crossref HTTP ${res.status}`);
   const data = (await res.json()) as {
     message?: {
@@ -255,7 +255,7 @@ export async function searchWikipedia(
   const host = lang === 'tr' ? 'tr.wikipedia.org' : 'en.wikipedia.org';
   const fetchLimit = Math.max(limit * 2, 4);
   const searchUrl = `https://${host}/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(query)}&format=json&origin=*&srlimit=${fetchLimit}`;
-  const res = await fetchWithTimeout(searchUrl, 8000);
+  const res = await fetchWithTimeout(searchUrl, 3800);
   if (!res.ok) throw new Error(`Wikipedia (${lang}) HTTP ${res.status}`);
   const data = (await res.json()) as {
     query?: {search?: Array<{title: string; snippet: string; timestamp?: string}>};
@@ -293,73 +293,75 @@ export async function searchWikipedia(
     })
     .slice(0, limit);
 
-  const out: WebSourceRecord[] = [];
-  for (const hit of candidateHits) {
-    let excerptText = cleanWikiProse(hit.snippet);
-    let pageUrl = `https://${host}/wiki/${encodeURIComponent(hit.title.replace(/\s+/g, '_'))}`;
-    let pubYear: number | undefined = hit.timestamp ? Number(hit.timestamp.slice(0, 4)) : undefined;
+  // Fetch page extracts in parallel to keep total Wikipedia latency minimal
+  const out = await Promise.all(
+    candidateHits.map(async (hit): Promise<WebSourceRecord> => {
+      let excerptText = cleanWikiProse(hit.snippet);
+      let pageUrl = `https://${host}/wiki/${encodeURIComponent(hit.title.replace(/\s+/g, '_'))}`;
+      let pubYear: number | undefined = hit.timestamp ? Number(hit.timestamp.slice(0, 4)) : undefined;
 
-    try {
-      // Request richer body extract (up to ~1600 chars) rather than only a 1-sentence intro
-      const richUrl = `https://${host}/w/api.php?action=query&prop=extracts|info&inprop=url&explaintext=1&exchars=1600&titles=${encodeURIComponent(hit.title)}&format=json&origin=*`;
-      const richRes = await fetchWithTimeout(richUrl, 7000);
-      if (richRes.ok) {
-        const richData = (await richRes.json()) as {
-          query?: {pages?: Record<string, {extract?: string; fullurl?: string}>};
-        };
-        const pages = Object.values(richData.query?.pages || {});
-        const cleanedExtract = pages[0]?.extract ? cleanWikiProse(pages[0].extract) : '';
-        if (cleanedExtract.length > excerptText.length) {
-          excerptText = cleanedExtract;
-        }
-        if (pages[0]?.fullurl && isSafeExternalUrl(pages[0].fullurl)) {
-          pageUrl = pages[0].fullurl;
-        }
-      } else {
-        const sumRes = await fetchWithTimeout(
-          `https://${host}/api/rest_v1/page/summary/${encodeURIComponent(hit.title)}`,
-          6000,
-        );
-        if (sumRes.ok) {
-          const sumData = (await sumRes.json()) as {
-            extract?: string;
-            timestamp?: string;
-            content_urls?: {desktop?: {page?: string}};
+      try {
+        const richUrl = `https://${host}/w/api.php?action=query&prop=extracts|info&inprop=url&explaintext=1&exchars=1600&titles=${encodeURIComponent(hit.title)}&format=json&origin=*`;
+        const richRes = await fetchWithTimeout(richUrl, 3600);
+        if (richRes.ok) {
+          const richData = (await richRes.json()) as {
+            query?: {pages?: Record<string, {extract?: string; fullurl?: string}>};
           };
-          if (sumData.extract) excerptText = cleanWikiProse(sumData.extract);
-          if (sumData.content_urls?.desktop?.page && isSafeExternalUrl(sumData.content_urls.desktop.page)) {
-            pageUrl = sumData.content_urls.desktop.page;
+          const pages = Object.values(richData.query?.pages || {});
+          const cleanedExtract = pages[0]?.extract ? cleanWikiProse(pages[0].extract) : '';
+          if (cleanedExtract.length > excerptText.length) {
+            excerptText = cleanedExtract;
           }
-          if (sumData.timestamp) pubYear = Number(sumData.timestamp.slice(0, 4)) || pubYear;
+          if (pages[0]?.fullurl && isSafeExternalUrl(pages[0].fullurl)) {
+            pageUrl = pages[0].fullurl;
+          }
+        } else {
+          const sumRes = await fetchWithTimeout(
+            `https://${host}/api/rest_v1/page/summary/${encodeURIComponent(hit.title)}`,
+            3200,
+          );
+          if (sumRes.ok) {
+            const sumData = (await sumRes.json()) as {
+              extract?: string;
+              timestamp?: string;
+              content_urls?: {desktop?: {page?: string}};
+            };
+            if (sumData.extract) excerptText = cleanWikiProse(sumData.extract);
+            if (sumData.content_urls?.desktop?.page && isSafeExternalUrl(sumData.content_urls.desktop.page)) {
+              pageUrl = sumData.content_urls.desktop.page;
+            }
+            if (sumData.timestamp) pubYear = Number(sumData.timestamp.slice(0, 4)) || pubYear;
+          }
         }
+      } catch {
+        // keep search snippet if summary endpoint fails
       }
-    } catch {
-      // keep search snippet if summary endpoint fails
-    }
 
-    const {clean, flagged} = sanitizeExternalText(excerptText);
-    const cred = evaluateSourceCredibility({
-      kind: 'ansiklopedi',
-      publishedYear: pubYear,
-      url: pageUrl,
-    });
-    out.push({
-      id: makeSourceId(`wp_${lang}`, pageUrl),
-      adapter: lang === 'tr' ? 'wikipedia_tr' : 'wikipedia_en',
-      kind: 'ansiklopedi',
-      title: sanitizeExternalText(hit.title).clean,
-      url: pageUrl,
-      venue: lang === 'tr' ? 'Vikipedi (Türkçe)' : 'Wikipedia (English)',
-      publishedYear: pubYear,
-      excerpt: clean.slice(0, 1400),
-      depth: clean.length >= 300 ? 'genis_metin' : 'baslik_ozet',
-      credibilityScore: cred.score,
-      credibilityNote: cred.note,
-      retrievedAt: now,
-      outdated: cred.outdated,
-      sanitizedNote: flagged ? 'Güvenilmeyen dış yönerge filtrelendi.' : undefined,
-    });
-  }
+      const {clean, flagged} = sanitizeExternalText(excerptText);
+      const cred = evaluateSourceCredibility({
+        kind: 'ansiklopedi',
+        publishedYear: pubYear,
+        url: pageUrl,
+      });
+      return {
+        id: makeSourceId(`wp_${lang}`, pageUrl),
+        adapter: lang === 'tr' ? 'wikipedia_tr' : 'wikipedia_en',
+        kind: 'ansiklopedi',
+        title: sanitizeExternalText(hit.title).clean,
+        url: pageUrl,
+        venue: lang === 'tr' ? 'Vikipedi (Türkçe)' : 'Wikipedia (English)',
+        publishedYear: pubYear,
+        excerpt: clean.slice(0, 1400),
+        depth: clean.length >= 300 ? 'genis_metin' : 'baslik_ozet',
+        credibilityScore: cred.score,
+        credibilityNote: cred.note,
+        retrievedAt: now,
+        outdated: cred.outdated,
+        sanitizedNote: flagged ? 'Güvenilmeyen dış yönerge filtrelendi.' : undefined,
+      };
+    }),
+  );
+
   return out;
 }
 
@@ -466,24 +468,51 @@ export async function runMultiSourceWebSearch(
   adapters: WebAdapterId[] = ['wikipedia_tr', 'openalex', 'crossref', 'wikipedia_en'],
 ): Promise<{sources: WebSourceRecord[]; errors: string[]}> {
   const errors: string[] = [];
-  const tasks = adapters.map(async (ad) => {
+  const collected: WebSourceRecord[] = [];
+  let resolvedFastWikiTr = false;
+
+  const adapterTasks = adapters.map(async (ad) => {
     try {
-      if (ad === 'wikipedia_tr') return await searchWikipedia(query, 'tr', 2);
-      if (ad === 'wikipedia_en') return await searchWikipedia(query, 'en', 2);
-      if (ad === 'openalex') return await searchOpenAlex(query, 2);
-      if (ad === 'arxiv') return await searchArxiv(query, 2);
-      return await searchCrossref(query, 2);
+      let res: WebSourceRecord[] = [];
+      if (ad === 'wikipedia_tr') {
+        res = await searchWikipedia(query, 'tr', 2);
+        if (res.length > 0) resolvedFastWikiTr = true;
+      } else if (ad === 'wikipedia_en') {
+        res = await searchWikipedia(query, 'en', 2);
+      } else if (ad === 'openalex') {
+        res = await searchOpenAlex(query, 2);
+      } else if (ad === 'arxiv') {
+        res = await searchArxiv(query, 2);
+      } else {
+        res = await searchCrossref(query, 2);
+      }
+      collected.push(...res);
+      return res;
     } catch (err) {
       errors.push(`${ad}: ${err instanceof Error ? err.message : String(err)}`);
       return [] as WebSourceRecord[];
     }
   });
-  const settled = await Promise.all(tasks);
+
+  // Race full batch against a snappy deadline so slow academic APIs cannot stall an already-answered query
+  const allPromise = Promise.all(adapterTasks);
+  const smartDeadline = new Promise<'deadline'>((resolve) => {
+    const start = Date.now();
+    const timer = setInterval(() => {
+      const elapsed = Date.now() - start;
+      if ((resolvedFastWikiTr && elapsed >= 1600) || (collected.length > 0 && elapsed >= 3200) || elapsed >= 4800) {
+        clearInterval(timer);
+        resolve('deadline');
+      }
+    }, 120);
+    void allPromise.finally(() => clearInterval(timer));
+  });
+
+  await Promise.race([allPromise, smartDeadline]);
+
   const dedup = new Map<string, WebSourceRecord>();
-  for (const list of settled) {
-    for (const s of list) {
-      if (!dedup.has(s.url)) dedup.set(s.url, s);
-    }
+  for (const s of collected) {
+    if (!dedup.has(s.url)) dedup.set(s.url, s);
   }
 
   const scored = Array.from(dedup.values()).map((s) => {

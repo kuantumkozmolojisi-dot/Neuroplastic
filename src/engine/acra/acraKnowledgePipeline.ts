@@ -6,12 +6,14 @@ import {perceiveInput, normalizeEntityKey} from './acraPerception';
 import {runBasliderAcra} from './basliderCore';
 import {
   evaluateTurkishSentenceQuality,
+  runRapidWordIndexAndDispatch,
   synthesizeTopicAnswer,
 } from './acraLanguageSynthesis';
 import {ACRA_AGENT_PROFILES} from './acraAgentRegistry';
 import {runMandatoryAnswerGatekeeper} from './acraGatekeeper';
 import {
   AcraIgnoranceReport,
+  AcraLiveProgress,
   AcraMemoryState,
   AcraProposition,
   AcraRule,
@@ -184,11 +186,11 @@ export function detectKnowledgeGap(
     isUnknown: true,
     targetTopic: topic,
     targetConceptKey: conceptKey,
-    honestStatement: `Bunu henüz bilmiyorum: "${topic}" hakkında yanıt verebilmem için doğrulanmış bilgim yok.`,
+    honestStatement: `Ben bunu bilmiyorum, bunu öğrenmeliyim: "${topic}" hakkında yanıt verebilmem için doğrulanmış bilgim yok.`,
     whyUnknown: [
       `Semantik bellekte "${topic}" kavramına ait 0 doğrulanmış olgu ve 0 kural bulunuyor.`,
       `Sorumlu birim (${targetOwner.agentName}) henüz bu konuda kaynaklı veri paketi almadı.`,
-      `Tahmin yürütmek yerine otonom web araştırması, Depo ayrıştırması ve Çift Doğrulama başlatılıyor.`,
+      `Tahmin yürütmek yerine hızlı otonom web araştırması, Taramacı kelime listeleme, Depo dağıtımı ve Çift Doğrulama başlatılıyor.`,
     ],
     missingForAgentId: targetOwner.agentId,
     missingForAgentName: targetOwner.agentName,
@@ -505,14 +507,61 @@ export async function runAutonomousKnowledgePipeline(
     selectedAgentIds?: string[];
     searchExecutor?: WebSearchExecutor;
     simulateMisrouteFirstPacket?: boolean;
+    onProgress?: (progress: AcraLiveProgress) => void;
   },
 ): Promise<AutonomousKnowledgeTrace> {
+  const emitProgress = (progress: AcraLiveProgress) => {
+    try {
+      options?.onProgress?.(progress);
+    } catch {
+      // ignore listener errors
+    }
+  };
+
+  const {topic, conceptKey} = extractTargetTopicFromInput(rawInput);
+  const ignoranceReport = detectKnowledgeGap(rawInput, prevMemory);
+
+  // Immediately surface honest ignorance ("Ben bunu bilmiyorum, bunu öğrenmeliyim") BEFORE running web fetches!
+  if (ignoranceReport) {
+    emitProgress({
+      input: rawInput,
+      stage: 'bilinmiyor_arastiriliyor',
+      honestStatement: ignoranceReport.honestStatement,
+      whyUnknown: ignoranceReport.whyUnknown,
+      missingForAgentName: ignoranceReport.missingForAgentName,
+      steps: [
+        {
+          title: 'Bilgi Eksikliği Saptandı ("Ben bunu bilmiyorum")',
+          detail: ignoranceReport.honestStatement,
+          status: 'uyari',
+        },
+        {
+          title: `"${topic}" İçin Hızlı Web Araştırması Başlatıldı`,
+          detail: 'Vikipedi TR/EN ve bilimsel kaynaklar eşzamanlı taranıyor...',
+          status: 'calisiyor',
+        },
+      ],
+    });
+  } else if (options?.forceResearch) {
+    emitProgress({
+      input: rawInput,
+      stage: 'bilinmiyor_arastiriliyor',
+      honestStatement: `"${topic}" için hızlı otonom araştırma ve Taramacı kelime dağıtımı başlatılıyor.`,
+      whyUnknown: [],
+      steps: [
+        {
+          title: `"${topic}" Doğrudan Web Araştırması`,
+          detail: 'Gerçek kaynaklar taranıyor...',
+          status: 'calisiyor',
+        },
+      ],
+    });
+  }
+
   const initialSession = runBasliderAcra(rawInput, prevMemory, {
     selectedAgentIds: options?.selectedAgentIds,
   });
 
-  const {topic, conceptKey} = extractTargetTopicFromInput(rawInput);
-  const ignoranceReport = detectKnowledgeGap(rawInput, prevMemory);
   const steps: AutonomousKnowledgeTrace['pipelineSteps'] = [];
 
   // Case 1: Already known in Verified Memory or resolved locally without external research
@@ -525,6 +574,14 @@ export async function runAutonomousKnowledgePipeline(
           f.evidenceIds.includes(topicTag) ||
           foldTurkish(f.rawText).includes(conceptKey)),
     );
+    const localWordMap =
+      matchedSemantic.length > 0
+        ? runRapidWordIndexAndDispatch({
+            input: rawInput,
+            topic,
+            corpusTexts: matchedSemantic.map((f) => f.rawText),
+          })
+        : null;
     const syn =
       matchedSemantic.length > 0 && initialSession.novelConclusions.length === 0
         ? synthesizeTopicAnswer({
@@ -532,6 +589,7 @@ export async function runAutonomousKnowledgePipeline(
             facts: matchedSemantic,
             rules: prevMemory.semantic.rules,
             memory: prevMemory,
+            rapidWords: localWordMap || undefined,
           })
         : null;
     const draftSynthesized = syn ? syn.formattedAnswer : initialSession.finalAnswer;
@@ -592,6 +650,7 @@ export async function runAutonomousKnowledgePipeline(
       phase: 'yerelden_bilindi',
       ignoranceReport: null,
       sourcesFound: [],
+      rapidWordMap: localWordMap,
       depotManifest: null,
       deliveredToAgentId: null,
       deliveredToAgentName: null,
@@ -607,7 +666,7 @@ export async function runAutonomousKnowledgePipeline(
     steps.push({
       step: 1,
       actor: 'Başlider Çekirdek',
-      title: 'Bilgi Eksikliği Dürüstçe Saptandı ("Bunu Bilmiyorum")',
+      title: 'Bilgi Eksikliği Saptandı ("Ben Bunu Bilmiyorum")',
       detail: `${ignoranceReport.honestStatement} İhtiyaç duyan birim: ${ignoranceReport.missingForAgentName}.`,
       status: 'uyari',
     });
@@ -641,6 +700,7 @@ export async function runAutonomousKnowledgePipeline(
       phase: 'kaynak_bulunamadi',
       ignoranceReport,
       sourcesFound: [],
+      rapidWordMap: null,
       depotManifest: null,
       deliveredToAgentId: null,
       deliveredToAgentName: null,
@@ -662,6 +722,40 @@ export async function runAutonomousKnowledgePipeline(
     status: 'tamamlandi',
   });
 
+  // Step 2.5: Taramacı v5.5 — Rapid Word Indexing & Specialist Dispatch over retrieved sources
+  const rapidWordMap = runRapidWordIndexAndDispatch({
+    input: rawInput,
+    topic,
+    corpusTexts: searchResult.sources.map((s) => `${s.title}. ${s.excerpt}`),
+    maxRoutes: 20,
+  });
+
+  emitProgress({
+    input: rawInput,
+    stage: 'kelime_tarama_dagitim',
+    honestStatement: ignoranceReport?.honestStatement || `"${topic}" kaynakları inceleniyor.`,
+    whyUnknown: ignoranceReport?.whyUnknown || [],
+    missingForAgentName: ignoranceReport?.missingForAgentName,
+    rapidWordMap,
+    steps: [
+      {
+        title: 'Ben bunu bilmiyorum, öğrenmeliyim',
+        detail: `${searchResult.sources.length} gerçek kaynak bulundu.`,
+        status: 'tamamlandi',
+      },
+      {
+        title: `Taramacı v5.5: ${rapidWordMap.uniqueWordsListed} Kelime Listelendi & Dağıtıldı`,
+        detail: rapidWordMap.summary,
+        status: 'tamamlandi',
+      },
+      {
+        title: 'Depo Ayrıştırması & Çift Doğrulama',
+        detail: 'Bilgiler doğrulanıp tutarlı cümleler kuruluyor...',
+        status: 'calisiyor',
+      },
+    ],
+  });
+
   // Step 3: Depo & Dağıtım Ajanı
   const rawManifest = runDepotIntakeRouter(topic, searchResult.sources, {
     simulateMisrouteFirstPacket: options?.simulateMisrouteFirstPacket,
@@ -669,9 +763,9 @@ export async function runAutonomousKnowledgePipeline(
   const targetAgentsCount = new Set(rawManifest.packets.map((p) => p.assignedAgentId)).size;
   steps.push({
     step: 3,
-    actor: rawManifest.depotAgentName,
-    title: `${rawManifest.totalPacketsExtracted} Bilgi Paketi Ayrıştırılıp Dağıtıldı`,
-    detail: `Paketler alanlarına göre ${targetAgentsCount} yetkili uzman ajana gönderildi.`,
+    actor: `${rapidWordMap.codename} + ${rawManifest.depotAgentName}`,
+    title: `${rawManifest.totalPacketsExtracted} Paket & ${rapidWordMap.uniqueWordsListed} Kelime Dağıtıldı`,
+    detail: `Paketler ${targetAgentsCount} uzman ajana yönlendirildi (${rapidWordMap.elapsedMs} ms kelime tarama).`,
     status: 'tamamlandi',
   });
 
@@ -716,7 +810,7 @@ export async function runAutonomousKnowledgePipeline(
         auditPassed: verifiedManifest.deliveredCount > 0,
         blockedFalseClaims: verifiedManifest.rejectedCount,
         overallConfidence: finalSession.overallConfidence,
-        lessonLearned: `"${topic}" otonom araştırıldı; Depo Ajanı ${verifiedManifest.totalPacketsExtracted} paketi ayırdı, Doğrulama Ajanı ${verifiedManifest.deliveredCount} paketi "${targetAgentName}" birimine teslim etti.`,
+        lessonLearned: `"${topic}" otonom araştırıldı; Taramacı ${rapidWordMap.uniqueWordsListed} kelimeyi dağıttı, Doğrulama ${verifiedManifest.deliveredCount} paketi "${targetAgentName}" birimine teslim etti.`,
       },
       ...finalSession.memoryAfter.episodic.slice(0, 49),
     ],
@@ -730,6 +824,7 @@ export async function runAutonomousKnowledgePipeline(
           facts: acceptedFacts,
           rules: nextMemory.semantic.rules,
           memory: finalMemoryWithLesson,
+          rapidWords: rapidWordMap,
         })
       : null;
 
@@ -756,7 +851,7 @@ export async function runAutonomousKnowledgePipeline(
         codename: synthProf.codename,
         version: synthProf.version,
         domain: synthProf.roleTitle,
-        summary: `"${topic}" hakkında ${syn.relevantFactCount} tam cümle ayıklanıp net yanıt oluşturuldu.`,
+        summary: `"${topic}" hakkında ${syn.relevantFactCount} tam cümle ve ${rapidWordMap.uniqueWordsListed} kelime haritasıyla net yanıt kuruldu.`,
         proposedPropositions: [],
         proposedRules: [],
         findings: [
@@ -767,7 +862,7 @@ export async function runAutonomousKnowledgePipeline(
         confidence: 0.95,
         auditStatus: 'onaylandi',
       },
-      ...finalSession.specialistContributions,
+      ...finalSession.specialistContributions.filter((c) => c.agentId !== synthProf.id),
     ];
   }
 
@@ -790,6 +885,7 @@ export async function runAutonomousKnowledgePipeline(
       credibilityScore: s.credibilityScore,
       excerpt: s.excerpt,
     })),
+    rapidWordMap,
     depotManifest: verifiedManifest,
     deliveredToAgentId: targetAgentId,
     deliveredToAgentName: targetAgentName,

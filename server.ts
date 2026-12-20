@@ -248,7 +248,7 @@ async function createApp() {
     }
     try {
       const controller = new AbortController();
-      const timeout = setTimeout(() => controller.abort(), 8000);
+      const timeout = setTimeout(() => controller.abort(), 4500);
       const upstream = await fetch(target, {signal: controller.signal});
       clearTimeout(timeout);
       if (!upstream.ok) {

@@ -216,15 +216,17 @@ export function perceiveInput(rawInput: string): AcraPerceptionResult {
       }
     }
 
-    // Pattern C: Conditional rule -> "Eğer A ise B" / "A olursa/artarsa/yoğunlaşırsa/... B"
+    // Pattern C: Conditional / Biconditional rule -> "Eğer A ise B" / "Ancak ve ancak A-ysa B" / "A olursa B"
     const condMatch =
-      sentence.match(/^(?:eğer|eger)\s+(.+?)\s+ise[,:\s]+(.+)$/i) ||
+      sentence.match(/^(?:eğer|eger|ancak ve ancak)\s+(.+?)\s+ise[,:\s]+(.+)$/i) ||
       sentence.match(/^(.+?)\s+ise[,:\s]+(.+)$/i) ||
-      sentence.match(/^(.+?\b[a-zA-ZçğıöşüÇĞİÖŞÜ]{2,}(?:arsa|erse|ırsa|irsa|ursa|ürse|mazsa|mezse))[,:\s]+(.+)$/i);
+      sentence.match(
+        /^(?:ancak ve ancak\s+)?(.+?\b[a-zA-ZçğıöşüÇĞİÖŞÜ]{2,}(?:arsa|erse|ırsa|irsa|ursa|ürse|mazsa|mezse|lıysa|liysa|luysa|lüysa|ysa|yse))[,:\s]+(.+)$/i,
+      );
     if (condMatch) {
       const rawAnte = /\bise[,:\s]+/i.test(sentence)
         ? cleanClause(condMatch[1])
-        : cleanClause(condMatch[1].replace(/(?:sa|se)$/i, ''));
+        : cleanClause(condMatch[1].replace(/^(?:ancak ve ancak|yalnizca|sadece)\s+/i, '').replace(/(?:ysa|yse|sa|se)$/i, ''));
       const rawCons = cleanClause(condMatch[2]);
       const anteNeg = parseNegatedPredicate(rawAnte);
       const consNeg = parseNegatedPredicate(rawCons);
@@ -249,13 +251,18 @@ export function perceiveInput(rawInput: string): AcraPerceptionResult {
       }
     }
 
-    // Pattern D: Causal statements -> "X Y'ye neden olur / yol açar / sağlar / tetikler"
-    const causalMatch =
-      sentence.match(/^(.+?)\s+(?:neden olur|yol açar|yol acar|sebebiyet verir|sağlar|saglar|tetikler)\s*[,:]?\s*(.*)$/i) ||
-      sentence.match(/^(.+?)\s+(.+?)(?:'ye|'ya|'e|'a)?\s+(?:neden olur|yol açar|yol acar|tetikler)$/i);
+    // Pattern D: Causal statements -> "X Y'ye neden olur / yol açar" (SOV) or "X neden olur: Y"
+    const causalMatchSov = sentence.match(
+      /^(.+)\s+([^\s]+)\s+(?:neden olur|yol açar|yol acar|sebebiyet verir|tetikler)$/i,
+    );
+    const causalMatchSv = sentence.match(
+      /^(.+?)\s+(?:neden olur|yol açar|yol acar|sebebiyet verir|sağlar|saglar|tetikler)[,:\s]+(.+)$/i,
+    );
+    const causalMatch = causalMatchSov || causalMatchSv;
     if (causalMatch && causalMatch[1] && causalMatch[2]) {
       const cause = normalizePredicateKey(causalMatch[1]);
-      const effect = normalizePredicateKey(causalMatch[2]);
+      const rawEffect = causalMatch[2].replace(/'(?:ye|ya|e|a)$/i, '');
+      const effect = normalizePredicateKey(rawEffect);
       if (cause && effect) {
         entitiesSet.add(cause);
         entitiesSet.add(effect);

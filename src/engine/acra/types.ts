@@ -164,6 +164,8 @@ export interface AcraMetacognitionReport {
   epistemicWarnings: string[];
   blindSpots: string[];
   loopRiskDetected: boolean;
+  thoughtSteps?: string[];
+  confidenceRationale?: string;
   selfCritique: string;
 }
 
@@ -323,6 +325,54 @@ export interface DepotManifest {
   crossSourceWarnings: string[];
 }
 
+export type RapidWordBucket = 'kavram' | 'ozellik' | 'eylem' | 'mantik_nicel';
+
+export interface RapidWordDispatchEntry {
+  word: string;
+  root: string;
+  bucket: RapidWordBucket;
+  frequency: number;
+  targetAgentId: string;
+  targetAgentName: string;
+}
+
+export interface RapidWordDispatchMap {
+  agentId: string;
+  agentName: string;
+  codename: string;
+  version: string;
+  elapsedMs: number;
+  totalTokensScanned: number;
+  uniqueWordsListed: number;
+  buckets: {
+    kavramlar: string[];
+    ozellikler: string[];
+    eylemler: string[];
+    mantikVeNicel: string[];
+  };
+  dispatchRoutes: RapidWordDispatchEntry[];
+  summary: string;
+}
+
+export interface AcraLiveProgress {
+  input: string;
+  stage:
+    | 'algilaniyor'
+    | 'bilinmiyor_arastiriliyor'
+    | 'kelime_tarama_dagitim'
+    | 'dogrulama_ve_dusunme'
+    | 'tamamlandi';
+  honestStatement: string;
+  whyUnknown: string[];
+  missingForAgentName?: string;
+  steps: Array<{
+    title: string;
+    detail: string;
+    status: 'tamamlandi' | 'uyari' | 'calisiyor';
+  }>;
+  rapidWordMap?: RapidWordDispatchMap;
+}
+
 export interface AutonomousKnowledgeTrace {
   triggeredResearch: boolean;
   phase: 'yerelden_bilindi' | 'bilinmeyen_arastirildi' | 'dogrudan_arastirildi' | 'kaynak_bulunamadi';
@@ -334,6 +384,7 @@ export interface AutonomousKnowledgeTrace {
     credibilityScore: number;
     excerpt: string;
   }>;
+  rapidWordMap?: RapidWordDispatchMap | null;
   depotManifest: DepotManifest | null;
   deliveredToAgentId: string | null;
   deliveredToAgentName: string | null;
@@ -348,4 +399,5 @@ export interface AutonomousKnowledgeTrace {
   initialSession: AcraSessionResult;
   finalSession: AcraSessionResult;
 }
+
 

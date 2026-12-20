@@ -9,9 +9,12 @@ import {
 import {
   attachTurkishCopula,
   compareWordsLexicalAndSemantic,
+  constructTurkishSentencesForConcept,
   evaluateTurkishSentenceQuality,
+  runRapidWordIndexAndDispatch,
 } from './acraLanguageSynthesis';
 import {runMandatoryAnswerGatekeeper} from './acraGatekeeper';
+import {AcraLiveProgress} from './types';
 
 describe('BAŞLİDER ACRA 1.0 — Otonom Bilişsel Çekirdek ve Doğrulama Testleri', () => {
   it('1. Daha önce açıkça verilmemiş bir sonucu bağımsız tümdengelimle üretir (ilk sürüm tamamlanma kriteri)', () => {
@@ -509,5 +512,83 @@ describe('BAŞLİDER ACRA 1.0 — Otonom Bilişsel Çekirdek ve Doğrulama Testl
     expect(kirac?.codename).toBe('Kıraç');
     expect(kirac?.version).toBe('v5.4');
     expect(kirac?.findings.some((f) => f.includes('Karşı-Örnek'))).toBe(true);
+  });
+
+  it('21. "Elma nedir?" sorusunda anında "Ben bunu bilmiyorum, bunu öğrenmeliyim" canlı akışını başlatır ve Taramacı v5.5 ile yanıtı otomatik kurar', async () => {
+    const mem = createInitialAcraMemory();
+    const stages: AcraLiveProgress[] = [];
+
+    const fastSearch = async () => ({
+      sources: [
+        {
+          id: 'src-elma-fast',
+          title: 'Elma',
+          url: 'https://tr.wikipedia.org/wiki/Elma',
+          adapter: 'wikipedia_tr' as const,
+          kind: 'ansiklopedi' as const,
+          credibilityScore: 92,
+          credibilityNote: 'Vikipedi TR',
+          retrievedAt: Date.now(),
+          outdated: false,
+          excerpt:
+            'Elma, gülgiller familyasından besleyici ve tatlı bir meyve türüdür. Ilıman iklimlerde yaygın biçimde yetişir ve 100 gramı yaklaşık 52 kcal enerji sağlar.',
+        },
+      ],
+      errors: [] as string[],
+    });
+
+    const trace = await runAutonomousKnowledgePipeline('Elma nedir?', mem, {
+      searchExecutor: fastSearch,
+      onProgress: (p) => stages.push(p),
+    });
+
+    expect(stages.length).toBeGreaterThanOrEqual(2);
+    expect(stages[0].stage).toBe('bilinmiyor_arastiriliyor');
+    expect(stages[0].honestStatement.toLowerCase()).toContain('ben bunu bilmiyorum, bunu öğrenmeliyim');
+    expect(stages[1].stage).toBe('kelime_tarama_dagitim');
+    expect(stages[1].rapidWordMap?.codename).toBe('Taramacı');
+
+    expect(trace.rapidWordMap).toBeDefined();
+    expect(trace.rapidWordMap!.uniqueWordsListed).toBeGreaterThanOrEqual(5);
+    expect(trace.synthesizedKnowledgeAnswer.toLowerCase()).toContain('gülgiller');
+  });
+
+  it('22. Taramacı v5.5 kelimeleri hızla listeler/dağıtır ve Sözüm v5.5 bu niteliklerden mantıklı cümle kurar', () => {
+    const mem = createInitialAcraMemory();
+    const rapid = runRapidWordIndexAndDispatch({
+      input: 'Elma hakkında bilgi ver',
+      topic: 'Elma',
+      corpusTexts: [
+        'Elma gülgiller familyasından tatlı, besleyici ve sert dokulu bir meyvedir. Ilıman bölgelerde yetişir.',
+      ],
+    });
+
+    expect(rapid.codename).toBe('Taramacı');
+    expect(rapid.version).toBe('v5.5');
+    expect(rapid.elapsedMs).toBeLessThan(50);
+    expect(rapid.buckets.ozellikler.length).toBeGreaterThanOrEqual(2);
+    expect(rapid.dispatchRoutes.some((r) => r.targetAgentId.startsWith('acra-uzman-'))).toBe(true);
+
+    const built = constructTurkishSentencesForConcept('Elma', mem, [], rapid);
+    expect(built.length).toBe(3);
+    expect(built.some((s) => /tatlı|besleyici|meyvedir/i.test(s.sentence))).toBe(true);
+    expect(built.every((s) => evaluateTurkishSentenceQuality(s.sentence, 'Elma').isValid)).toBe(true);
+  });
+
+  it('23. Güçlendirilmiş Düşünme Zinciri (Metabiliş), çok adımlı abdüktif kök neden ve Pusula/Kıraç derin mantık denetimleri çalışır', () => {
+    const mem = createInitialAcraMemory();
+    const res = runBasliderAcra(
+      'Aşırı yüklenme bellek taşmasına neden olur. Bellek taşması çökmeye neden olur. Sistemde çökme var.',
+      mem,
+    );
+
+    expect(res.metacognition.thoughtSteps?.length).toBeGreaterThanOrEqual(4);
+    expect(res.metacognition.confidenceRationale).toContain('Kalibrasyon');
+    expect(res.inferences.some((i) => i.mode === 'abduksiyon')).toBe(true);
+
+    const pusula = res.specialistContributions.find((c) => c.agentId === 'acra-uzman-mantik');
+    const kirac = res.specialistContributions.find((c) => c.agentId === 'acra-uzman-yuksek-mantik');
+    expect(pusula?.findings.some((f) => f.includes('Tutarlılık Matrisi'))).toBe(true);
+    expect(kirac?.findings.some((f) => f.includes('Ters Yanılgı Koruması'))).toBe(true);
   });
 });
