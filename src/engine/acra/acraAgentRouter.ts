@@ -73,7 +73,7 @@ const ROUTING_RULES: AgentSignals[] = [
     evaluate: (input, p) => {
       const f = foldTurkish(input); const reasons: string[] = [];
       if (p.intent === 'neden_aciklama') reasons.push('Neden/kök neden niyeti');
-      if (/(neden|sebep|kok neden|sorun|hata|bozul|yavas|risk|cozum|onlem|ariza|basarisiz)/.test(f)) reasons.push('Sorun/etki/çözüm işaretleri');
+      if (/(neden|sebep|kok neden|sorun|hata|bozul|yavas|risk|cozum|onlem|ariza|basarisiz|teshis|kaynaklan|duzelt)/.test(f)) reasons.push('Kök neden / sorun çözümü isteği');
       return reasons;
     },
   },
