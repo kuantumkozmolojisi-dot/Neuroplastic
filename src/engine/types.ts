@@ -354,6 +354,7 @@ export interface WebSourceRecord {
   citationCount?: number;
   excerpt: string;
   depth?: SourceDepth; // distinguishes shallow title/summary from richer body extract
+  fullTextAccess?: 'tam_metin' | 'ozet' | 'metadata' | 'erisim_yok';
   credibilityScore: number; // 0..100 deterministic heuristic from venue, DOI, citations, recency
   credibilityNote: string;
   retrievedAt: number;
