@@ -7,7 +7,7 @@ import {isAllowlistedResearchUrl, sanitizeExternalText} from './src/engine/secur
 import {createInitialState} from './src/engine/kozaEngine.ts';
 import {orchestrateTaskStep, getNextRunnableTask, planMultiDomainGoals} from './src/engine/agentOrchestrator.ts';
 import {createResearchTask} from './src/engine/researchAgent.ts';
-import {loadPersistentState, persistState, flushPersistentState} from './serverStateStore.ts';
+import {loadPersistentState, persistState, closePersistentStore} from './serverStateStore.ts';
 import {KozaMemoryState} from './src/engine/types.ts';
 import {requestResearchSynthesis} from './src/engine/serverModelAdapter.ts';
 import {appendEventLog} from './src/engine/securityManager.ts';
@@ -163,7 +163,7 @@ async function createApp(): Promise<void> {
     res.json({
       ok: true,
       backend: 'koza-4.6',
-      persistence: 'file-atomic',
+      persistence: 'sqlite-wal',
       backgroundWorkerActive: true,
       workerBusy,
       modelAvailable: Boolean(process.env.KOZA_MODEL_ENDPOINT && process.env.KOZA_MODEL_API_KEY && process.env.KOZA_MODEL_NAME),
@@ -299,7 +299,7 @@ async function createApp(): Promise<void> {
   const shutdown = async () => {
     workerEnabled = false;
     clearInterval(timer);
-    await flushPersistentState();
+    await closePersistentStore();
     server.close(() => process.exit(0));
   };
   process.once('SIGTERM', () => void shutdown());
