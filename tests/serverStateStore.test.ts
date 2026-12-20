@@ -21,6 +21,6 @@ test('atomic state writes survive reload with queued tasks and shared concepts i
   await persistState(state);
   await flushPersistentState();
   const loaded = await loadPersistentState(() => { throw new Error('fallback should not run'); });
-  assert.equal(loaded.researchTasks[0].id, 'task-1');
+  assert.equal(loaded.researchTasks?.[0].id, 'task-1');
   assert.equal(loaded.concepts.neuroplasticity.label, 'Nöroplastisite');
 });
