@@ -1,20 +1,15 @@
-import test from 'node:test';
+import test, {after} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtemp, rm} from 'node:fs/promises';
-import os from 'node:os';
+import {rm} from 'node:fs/promises';
 import path from 'node:path';
 import {loadPersistentState, persistState, flushPersistentState} from '../serverStateStore.ts';
 
-test('server memory and queued research tasks survive a process-style reload', async () => {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'koza-46-store-'));
-  const previous = process.env.KOZA_DATA_DIR;
-  // The store resolves its directory at module load, so use a unique temp folder
-  // via a separate subprocess in CI rather than mutating the already-loaded module.
-  await rm(dir, {recursive: true, force: true});
-  assert.ok(previous === undefined || typeof previous === 'string');
+after(async () => {
+  await flushPersistentState();
+  await rm(path.resolve(process.env.KOZA_DATA_DIR || './data'), {recursive: true, force: true});
 });
 
-test('atomic state writes can be loaded back with task and memory records intact', async () => {
+test('atomic state writes survive reload with queued tasks and shared concepts intact', async () => {
   const state = {
     version: 1,
     createdAt: 1,
