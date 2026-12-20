@@ -99,4 +99,13 @@ test('backend enforces auth/CORS, queues tasks and restores them after restart',
   const savedTask = restoredBody.tasks.find((task) => task.id === createdBody.task.id);
   assert.ok(savedTask, 'queued task must survive backend restart');
   assert.equal(savedTask.pausedByUser, true);
+
+  const cancelled = await fetch(`${baseUrl}/api/agent/tasks/${createdBody.task.id}`, {
+    method: 'DELETE',
+    headers: authHeaders(),
+  });
+  assert.equal(cancelled.status, 200);
+  const afterCancel = await fetch(`${baseUrl}/api/agent/tasks`, {headers: authHeaders()});
+  const afterCancelBody = await afterCancel.json() as {tasks: Array<{id: string; status: string}>};
+  assert.equal(afterCancelBody.tasks.find((task) => task.id === createdBody.task.id)?.status, 'iptal');
 });
