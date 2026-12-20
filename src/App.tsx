@@ -80,6 +80,7 @@ import {ResultsCenter, ResultsCenterTab} from './components/ResultsCenter';
 import {MindHub} from './components/MindHub';
 import {PWAInstallButton} from './components/PWAInstallButton';
 import {OfflineIndicator} from './components/OfflineIndicator';
+import {loadOrMigrateCloudState, saveCloudState} from './lib/kozaCloud';
 
 type TabId = 'tasks' | 'results' | 'mind';
 
@@ -150,12 +151,21 @@ export default function App() {
         listMemorySnapshots(),
       ]);
       if (cancelled) return;
-      if (stored) {
-        const normalized = normalizeLoadedState(stored);
+      const localState = normalizeLoadedState(stored ?? stateRef.current);
+      if (!stored) await saveStateToIndexedDB(localState);
+      try {
+        const cloud = await loadOrMigrateCloudState(
+          localState,
+          () => createMemorySnapshot(localState, 'Supabase aktarım öncesi yedek'),
+        );
+        if (cancelled) return;
+        const normalized = normalizeLoadedState(cloud.state);
         stateRef.current = normalized;
         setState(normalized);
-      } else {
-        await saveStateToIndexedDB(stateRef.current);
+      } catch (cloudError) {
+        console.error('Koza cloud hydration failed; local IndexedDB remains available.', cloudError);
+        stateRef.current = localState;
+        setState(localState);
       }
       setSnapshots(snaps);
       hydratedRef.current = true;
@@ -182,12 +192,15 @@ export default function App() {
     if (metaTheme) metaTheme.setAttribute('content', isDark ? '#090C11' : '#F6F8FB');
   }, [isDark]);
 
-  // Debounced persistence to IndexedDB
+  // Persist locally and to the authenticated user's Supabase checkpoint.
   useEffect(() => {
     if (!hydratedRef.current) return;
     const timer = window.setTimeout(() => {
       void saveStateToIndexedDB(state);
-    }, 300);
+      void saveCloudState(state).catch((error) => {
+        console.error('Koza Supabase state sync failed; local IndexedDB copy is retained.', error);
+      });
+    }, 900);
     return () => window.clearTimeout(timer);
   }, [state]);
 
