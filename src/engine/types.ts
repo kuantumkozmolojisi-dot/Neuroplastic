@@ -14,6 +14,8 @@ export type StageId = 'yumurta' | 'larva' | 'tirtil' | 'koza' | 'kelebek';
 
 export type MoodId = 'merak' | 'sakin' | 'sicak' | 'sevinc' | 'dusunceli';
 
+export type VerificationStatus = 'dogrulandi' | 'hipotez' | 'celiskili' | 'duzeltildi';
+
 export type IntentType =
   | 'greeting'
   | 'farewell'
@@ -26,6 +28,8 @@ export type IntentType =
   | 'question_why'
   | 'question_how'
   | 'question_feel'
+  | 'question_where'
+  | 'question_who'
   | 'emotion'
   | 'single_word'
   | 'statement';
@@ -38,6 +42,21 @@ export interface PhoneticProfile {
   signature: string;
 }
 
+export interface RevisionRecord {
+  timestamp: number;
+  previous: string;
+  updated: string;
+  reason: string;
+}
+
+export interface ConceptSense {
+  id: string;
+  contextHint: string;
+  definition: string;
+  sourceLabel: string;
+  createdAt: number;
+}
+
 export interface ConceptNode {
   id: string;
   label: string;
@@ -46,26 +65,40 @@ export interface ConceptNode {
   category: 'kavram' | 'duygu' | 'eylem' | 'varlik' | 'selam' | 'ozel' | 'tohum';
   frequency: number;
   activation: number;
-  membranePotential: number; // -0.2 to 1.5 real integrate-and-fire level
+  membranePotential: number;
   confidence: number;
-  sentiment: number; // -1 to 1
-  vector: number[]; // 64-dim dense hybrid vector
+  sentiment: number;
+  vector: number[];
   phonetic?: PhoneticProfile;
   notes: string[];
-  origin: 'cekirdek' | 'kullanici' | 'metin' | 'cikarim' | 'paket';
+  senses: ConceptSense[];
+  origin: 'cekirdek' | 'kullanici' | 'metin' | 'cikarim' | 'paket' | 'arastirma';
+  sourceLabel: string;
+  verificationStatus: VerificationStatus;
+  revisions: RevisionRecord[];
   createdAt: number;
   lastSeenAt: number;
 }
 
 export interface SynapticEdge {
   id: string;
-  source: string; // concept id
-  target: string; // concept id
+  source: string;
+  target: string;
   relation: RelationType;
-  weight: number; // 0.05 to 1.0
+  weight: number;
   reinforcements: number;
-  myelination: number; // 0..1 affects visual thickness & spike velocity
-  origin: 'cekirdek' | 'kullanici' | 'cikarim' | 'egitim' | 'otomatik' | 'paket';
+  myelination: number;
+  origin: 'cekirdek' | 'kullanici' | 'cikarim' | 'egitim' | 'otomatik' | 'paket' | 'arastirma';
+  verificationStatus: VerificationStatus;
+  sourceLabel: string;
+  evidenceSentence?: string;
+  conflictWithId?: string;
+  // SM-2 Lite spaced repetition scheduling
+  reviewIntervalHours: number;
+  easeFactor: number;
+  nextReviewAt: number;
+  correctStreak: number;
+  lapses: number;
   createdAt: number;
   lastActivatedAt: number;
 }
@@ -75,20 +108,76 @@ export interface NeuralPulseEvent {
   edgeId: string;
   source: string;
   target: string;
-  startTime: number; // performance.now()-aligned timestamp or epoch ms
+  startTime: number;
   durationMs: number;
   strength: number;
-  kind: 'spike' | 'growth' | 'ltp' | 'inferred';
+  kind: 'spike' | 'growth' | 'ltp' | 'inferred' | 'conflict';
   hop: number;
 }
 
 export interface ResponseRule {
   id: string;
-  trigger: string; // normalized trigger phrase
+  trigger: string;
   responses: string[];
   confidence: number;
   uses: number;
   createdAt: number;
+}
+
+export interface ExperienceRecord {
+  id: string;
+  kind: 'test_hatasi' | 'test_basari' | 'celiski_tespit' | 'celiski_cozum' | 'duzeltme' | 'arastirma';
+  summary: string;
+  conceptIds: string[];
+  timestamp: number;
+  resolved: boolean;
+}
+
+export interface LabBenchmarkItem {
+  id: string;
+  question: string;
+  subjectLabel: string;
+  expectedRelation?: RelationType;
+  expectedKeywords: string[]; // ground truth answer keywords — never peeked by inference!
+  source: 'cekirdek_test' | 'kullanici_test';
+  createdAt: number;
+  lastCorrect?: boolean | null;
+  lastAnswer?: string;
+  lastConfidence?: number;
+  lastTestedAt?: number;
+}
+
+export interface LabRunReport {
+  id: string;
+  timestamp: number;
+  accuracyPercent: number; // real measured correct/total %
+  correctCount: number;
+  totalCount: number;
+  measuredErrorRate: number; // true Brier score 0..1 (lower = better)
+  errorsCorrectedCount: number;
+  newlyVerifiedCount: number;
+  contradictionCount: number;
+  details: Array<{
+    itemId: string;
+    question: string;
+    answer: string;
+    expectedHint: string;
+    correct: boolean;
+    confidence: number;
+    errorContribution: number;
+  }>;
+}
+
+export interface ResearchReport {
+  id: string;
+  topic: string;
+  timestamp: number;
+  subtopics: string[];
+  unknownConcepts: string[];
+  candidateHypotheses: Array<{source: string; relation: RelationType; target: string; evidence: string}>;
+  contradictionsFound: string[];
+  sourceExcerptCount: number;
+  summary: string;
 }
 
 export interface TokenAnalysis {
@@ -97,7 +186,7 @@ export interface TokenAnalysis {
   stem: string;
   matchedId: string | null;
   matchedLabel: string | null;
-  matchType: 'exact' | 'stem' | 'fuzzy' | 'ngram' | 'new';
+  matchType: 'exact' | 'stem' | 'fuzzy' | 'ngram' | 'pronoun' | 'new';
   similarity: number;
   sentiment: number;
 }
@@ -115,6 +204,9 @@ export interface ComprehensionTrace {
   taughtEdgeIds?: string[];
   recalledFromMemory: boolean;
   neuralPathwayCount?: number;
+  resolvedPronounLabel?: string;
+  verificationNote?: string;
+  contradictionAlert?: string;
 }
 
 export interface ChatMessage {
@@ -134,7 +226,8 @@ export interface TrainingMetric {
   edgeCount: number;
   avgConfidence: number;
   networkDensity: number;
-  lossProxy: number; // decreasing optimization curve
+  measuredErrorRate: number; // real measured Brier error from benchmark run (or NaN if untested)
+  benchmarkAccuracy: number; // real accuracy % (0..100)
   inferredCount: number;
   prunedCount: number;
   alignedPairs: number;
@@ -146,35 +239,68 @@ export interface AutonomousThought {
   concepts: string[];
   stage: StageId;
   timestamp: number;
+  kind?: 'hipotez' | 'celiski' | 'inceleme' | 'gozlem';
+}
+
+export interface StageGate {
+  id: string;
+  label: string;
+  current: number;
+  target: number;
+  met: boolean;
 }
 
 export interface EvolutionSnapshot {
   stage: StageId;
   stageLabel: string;
-  stageIndex: number; // 0..4
+  stageIndex: number;
   subtitle: string;
-  progressPercent: number; // 0..100 overall
-  stageProgressPercent: number; // 0..100 within current stage
-  evolutionScore: number;
+  progressPercent: number;
+  stageProgressPercent: number;
+  verifiedAccuracy: number; // real latest lab accuracy %
+  verifiedFactsCount: number;
+  unresolvedConflicts: number;
+  gates: StageGate[];
   nextStageLabel: string | null;
   nextRequirementHint: string;
   radar: Array<{
     axis: string;
-    value: number; // 0..100
+    value: number;
   }>;
+}
+
+export interface MemorySnapshotMeta {
+  id: string;
+  label: string;
+  timestamp: number;
+  conceptCount: number;
+  edgeCount: number;
+  verifiedCount: number;
+  accuracyPercent: number;
 }
 
 export interface KozaMemoryState {
   version: number;
   createdAt: number;
   updatedAt: number;
+  // Layer 2: Long-term semantic memory
   concepts: Record<string, ConceptNode>;
   edges: SynapticEdge[];
+  // Layer 4: Procedural / Behavioral memory
   rules: ResponseRule[];
+  // Layer 3: Episodic / Experience memory
+  experiences: ExperienceRecord[];
+  // Lab benchmark & evaluation reports
+  benchmarkItems: LabBenchmarkItem[];
+  labReports: LabRunReport[];
+  researchReports: ResearchReport[];
   installedPacks: string[];
   markovBigram: Record<string, Record<string, number>>;
   markovTrigram: Record<string, Record<string, number>>;
+  // Layer 1: Short-term working memory
   messages: ChatMessage[];
+  lastTopicIds: string[];
+  lastReferentId: string | null;
   thoughts: AutonomousThought[];
   trainingHistory: TrainingMetric[];
   mood: MoodId;
@@ -182,7 +308,7 @@ export interface KozaMemoryState {
   positiveFeedbackCount: number;
   negativeFeedbackCount: number;
   totalEpochs: number;
-  lastTopicIds: string[];
+  errorsCorrectedCount: number;
   autonomousMode: boolean;
   voiceEnabled: boolean;
   lastSignalIds: string[];

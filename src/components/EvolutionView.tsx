@@ -1,5 +1,7 @@
+import {AlertTriangle, BookMarked, CheckCircle2, Circle} from 'lucide-react';
 import {EvolutionSnapshot, KozaMemoryState, StageId} from '../engine/types';
 import {STAGE_META} from '../engine/kozaEngine';
+import {buildDailyJournal} from '../engine/labEngine';
 import {CognitiveRadarChart} from './Charts';
 
 interface EvolutionViewProps {
@@ -11,15 +13,17 @@ interface EvolutionViewProps {
 const ORDERED_STAGES: StageId[] = ['yumurta', 'larva', 'tirtil', 'koza', 'kelebek'];
 
 export function EvolutionView({state, evolution, onTriggerThought}: EvolutionViewProps) {
+  const journal = buildDailyJournal(state);
   const inferredCount = state.edges.filter((e) => e.origin === 'cikarim').length;
   const userConcepts = Object.values(state.concepts).filter((c) => c.origin !== 'cekirdek').length;
+  const latestReport = state.labReports[state.labReports.length - 1] || null;
   const totalFeedback = state.positiveFeedbackCount + state.negativeFeedbackCount;
   const feedbackPct =
     totalFeedback > 0 ? Math.round((state.positiveFeedbackCount / totalFeedback) * 100) : null;
 
   return (
     <div className="space-y-6">
-      {/* Metamorphosis Timeline */}
+      {/* Capability-Gated Metamorphosis Timeline */}
       <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#10151E] p-5 md:p-6">
         <div className="flex flex-wrap items-baseline justify-between gap-4">
           <div>
@@ -30,8 +34,13 @@ export function EvolutionView({state, evolution, onTriggerThought}: EvolutionVie
               {evolution.nextRequirementHint}
             </p>
           </div>
-          <div className="font-mono tabular-nums text-2xl font-semibold text-[#D9822B] dark:text-[#E8A849]">
-            {evolution.evolutionScore} puan
+          <div className="text-right">
+            <div className="font-mono tabular-nums text-2xl font-semibold text-[#D9822B] dark:text-[#E8A849]">
+              %{evolution.verifiedAccuracy}
+            </div>
+            <div className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+              doğrulanmış test doğruluğu
+            </div>
           </div>
         </div>
 
@@ -53,7 +62,7 @@ export function EvolutionView({state, evolution, onTriggerThought}: EvolutionVie
               >
                 <div className="flex items-center justify-between text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
                   <span>0{idx + 1}</span>
-                  <span>{isCurrent ? 'Aktif' : isPast ? 'Geçildi' : `${meta.minScore}+`}</span>
+                  <span>{isCurrent ? 'Aktif' : isPast ? 'Geçildi' : 'Kilitli'}</span>
                 </div>
                 <div className="mt-1 font-display text-base font-semibold text-slate-900 dark:text-slate-100">
                   {meta.label}
@@ -65,9 +74,154 @@ export function EvolutionView({state, evolution, onTriggerThought}: EvolutionVie
             );
           })}
         </div>
+
+        {/* Next Stage Real Capability Gates */}
+        {evolution.gates.length > 0 && (
+          <div className="mt-6 pt-5 border-t border-slate-200 dark:border-slate-800">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <h3 className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                {evolution.nextStageLabel
+                  ? `${evolution.nextStageLabel} evresi için gerçek yeterlilik kapıları`
+                  : 'Kelebek yeterlilik doğrulaması'}
+              </h3>
+              <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                %{evolution.stageProgressPercent} tamamlandı
+              </span>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {evolution.gates.map((gate) => {
+                const ratio =
+                  gate.target === 0
+                    ? gate.met
+                      ? 100
+                      : 0
+                    : Math.min(100, Math.round((gate.current / gate.target) * 100));
+                return (
+                  <div
+                    key={gate.id}
+                    className="rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-[#0D121A] p-3"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <div className="flex items-center gap-2 min-w-0">
+                        {gate.met ? (
+                          <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
+                        ) : (
+                          <Circle className="w-4 h-4 text-slate-400 shrink-0" />
+                        )}
+                        <span className="text-slate-800 dark:text-slate-100 truncate">
+                          {gate.label}
+                        </span>
+                      </div>
+                      <span className="font-mono tabular-nums text-[11px] text-slate-500 dark:text-slate-400 shrink-0">
+                        {gate.current} / {gate.target}
+                      </span>
+                    </div>
+                    <div className="mt-2 h-1 w-full rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+                      <div
+                        className={`h-full transition-all duration-300 ${
+                          gate.met ? 'bg-emerald-500' : 'bg-[#E8A849]'
+                        }`}
+                        style={{width: `${ratio}%`}}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        )}
       </section>
 
-      {/* Radar & Metrics */}
+      {/* Koza Daily Journal */}
+      <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#10151E] p-5 md:p-6">
+        <div className="flex flex-wrap items-baseline justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <BookMarked className="w-4 h-4 text-[#E8A849]" />
+            <h3 className="font-display text-xl font-semibold text-slate-900 dark:text-slate-100">
+              Koza Günlüğü
+            </h3>
+          </div>
+          <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
+            {journal.dateLabel}
+          </span>
+        </div>
+
+        <div className="mt-4 grid grid-cols-2 sm:grid-cols-4 gap-4 py-3 border-y border-slate-200 dark:border-slate-800">
+          <div>
+            <div className="font-mono tabular-nums text-lg font-semibold text-slate-900 dark:text-slate-100">
+              {journal.learnedConceptsToday.length}
+            </div>
+            <div className="text-[11px] text-slate-500 dark:text-slate-400">Bugün öğrenilen</div>
+          </div>
+          <div>
+            <div className="font-mono tabular-nums text-lg font-semibold text-emerald-600 dark:text-emerald-400">
+              {journal.verifiedEdgesToday}
+            </div>
+            <div className="text-[11px] text-slate-500 dark:text-slate-400">Bugün doğrulanan</div>
+          </div>
+          <div>
+            <div
+              className={`font-mono tabular-nums text-lg font-semibold ${
+                journal.conflictsOpen > 0
+                  ? 'text-rose-600 dark:text-rose-400'
+                  : 'text-slate-900 dark:text-slate-100'
+              }`}
+            >
+              {journal.conflictsOpen}
+            </div>
+            <div className="text-[11px] text-slate-500 dark:text-slate-400">Açık çelişki</div>
+          </div>
+          <div>
+            <div className="font-mono tabular-nums text-lg font-semibold text-[#D9822B] dark:text-[#E8A849]">
+              {journal.errorsCorrected}
+            </div>
+            <div className="text-[11px] text-slate-500 dark:text-slate-400">Düzeltilen hata</div>
+          </div>
+        </div>
+
+        <div className="mt-4 grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
+          <div>
+            <div className="text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+              Bugün eklenen kavramlar
+            </div>
+            {journal.learnedConceptsToday.length > 0 ? (
+              <p className="text-xs font-mono leading-relaxed text-slate-600 dark:text-slate-400">
+                {journal.learnedConceptsToday.join(' · ')}
+              </p>
+            ) : (
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Bugün henüz yeni kavram eklenmedi.
+              </p>
+            )}
+          </div>
+          <div>
+            <div className="text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+              Zayıf / sınanmamış başlıklar
+            </div>
+            {journal.weakTopics.length > 0 ? (
+              <p className="text-xs font-mono leading-relaxed text-slate-600 dark:text-slate-400">
+                {journal.weakTopics.join(' · ')}
+              </p>
+            ) : (
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Şu an belirgin zayıf konu saptanmadı.
+              </p>
+            )}
+          </div>
+        </div>
+
+        <div className="mt-4 pt-3 border-t border-slate-200/80 dark:border-slate-800/80 flex items-start gap-2 text-xs text-slate-700 dark:text-slate-300">
+          {journal.conflictsOpen > 0 && (
+            <AlertTriangle className="w-3.5 h-3.5 text-rose-500 shrink-0 mt-0.5" />
+          )}
+          <span>
+            <strong className="font-medium">Sonraki odak önerisi:</strong>{' '}
+            {journal.nextFocusSuggestion}
+          </span>
+        </div>
+      </section>
+
+      {/* Radar & Verified Metrics */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
         <section className="lg:col-span-5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#10151E] p-6 flex flex-col justify-between">
           <div>
@@ -75,7 +229,7 @@ export function EvolutionView({state, evolution, onTriggerThought}: EvolutionVie
               Bilişsel Denge
             </h3>
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              Ağ derinliği, akıcılık, çağrışım ve geri bildirim verilerinden canlı hesaplanır.
+              Doğruluk, hafıza sağlamlığı, tutarlılık ve düzeltici öğrenme verilerinden hesaplanır.
             </p>
           </div>
           <div className="my-4">
@@ -94,19 +248,23 @@ export function EvolutionView({state, evolution, onTriggerThought}: EvolutionVie
         <section className="lg:col-span-7 flex flex-col gap-6">
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#10151E] p-6">
             <h3 className="font-display text-lg font-semibold text-slate-900 dark:text-slate-100 mb-4">
-              Zihin Ölçümleri
+              Doğrulanmış Zihin Ölçümleri
             </h3>
             <div className="divide-y divide-slate-200 dark:divide-slate-800 text-sm">
               {[
                 ['Toplam kavram', `${Object.keys(state.concepts).length} kelime`],
-                ['Senin öğrettiğin kavramlar', `${userConcepts} kelime`],
-                ['Sinaptik bağlantı', `${state.edges.length} bağ`],
+                ['Öğretilen / araştırılan kavram', `${userConcepts} kelime`],
+                ['Sinaptik bağlantı', `${state.edges.length} bağ (${evolution.verifiedFactsCount} doğrulandı)`],
                 ['Örtük çıkarım bağı', `${inferredCount} bağ`],
-                ['Öğrenilen özel kural', `${state.rules.length} kural`],
-                ['Markov dil örüntüsü', `${Object.keys(state.markovBigram).length} kök`],
-                ['Tamamlanan öz-eğitim', `${state.totalEpochs} döngü`],
+                ['Açık çelişki', `${evolution.unresolvedConflicts} kayıt`],
                 [
-                  'Pekiştirme doğruluğu',
+                  'Son laboratuvar Brier hatası',
+                  latestReport ? latestReport.measuredErrorRate.toFixed(3) : 'Henüz test edilmedi',
+                ],
+                ['Tamamlanan eğitim döngüsü', `${state.totalEpochs} döngü`],
+                ['Düzeltilen hata / deneyim kaydı', `${state.errorsCorrectedCount} düzeltme · ${state.experiences.length} olay`],
+                [
+                  'Pekiştirme oyları',
                   feedbackPct !== null ? `%${feedbackPct} (${totalFeedback} oy)` : 'Henüz oy yok',
                 ],
               ].map(([label, val]) => (
@@ -123,14 +281,14 @@ export function EvolutionView({state, evolution, onTriggerThought}: EvolutionVie
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#10151E] p-6">
             <div className="flex items-center justify-between gap-3 mb-4">
               <h3 className="font-display text-lg font-semibold text-slate-900 dark:text-slate-100">
-                İçsel Düşünce Günlüğü
+                Analitik Düşünce Akışı
               </h3>
               <button
                 type="button"
                 onClick={onTriggerThought}
                 className="px-3 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-medium text-slate-700 dark:text-slate-200 hover:border-[#38BDF8]/60 transition-colors cursor-pointer whitespace-nowrap"
               >
-                Yeni Düşünce Üret
+                Analiz Üret
               </button>
             </div>
             <div className="space-y-3 max-h-[220px] overflow-y-auto">
@@ -143,7 +301,8 @@ export function EvolutionView({state, evolution, onTriggerThought}: EvolutionVie
                     “{th.text}”
                   </p>
                   <div className="mt-1 text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                    {STAGE_META[th.stage].label} ·{' '}
+                    {STAGE_META[th.stage].label}
+                    {th.kind ? ` · ${th.kind}` : ''} ·{' '}
                     {new Date(th.timestamp).toLocaleString('tr-TR', {
                       hour: '2-digit',
                       minute: '2-digit',
@@ -164,13 +323,13 @@ export function EvolutionView({state, evolution, onTriggerThought}: EvolutionVie
           Yerel Mimari ve GitHub Pages Dağıtımı
         </h3>
         <p className="mt-2 text-sm leading-relaxed text-slate-600 dark:text-slate-400 max-w-3xl">
-          Koza hiçbir dış API veya sunucu anahtarı kullanmaz; tüm kelime çözümleme, gömme vektörleri,
-          çağrışım ağı ve Markov dil üretimi doğrudan tarayıcınızda çalışır ve yerel belleğe
-          kaydedilir. Projeyi GitHub’a gönderdiğinizde dahili{' '}
+          Koza hiçbir dış API veya sunucu anahtarı kullanmaz; dört katmanlı hafıza IndexedDB
+          üzerinde sürümlü yedeklerle saklanır, öz-eğitim her döngüde bağımsız cevap testi ve
+          gerçek Brier hatasıyla ölçülür. Depoyu GitHub’a gönderdiğinizde dahili{' '}
           <code className="font-mono text-xs text-slate-800 dark:text-slate-200">
             .github/workflows/deploy.yml
           </code>{' '}
-          dosyası uygulamayı otomatik olarak GitHub Pages üzerinde yayına almaya hazırdır.
+          uygulamayı GitHub Pages üzerinde yayına alır.
         </p>
       </section>
     </div>

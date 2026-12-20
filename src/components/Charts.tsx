@@ -104,7 +104,7 @@ export function TrainingCurveChart({history}: {history: TrainingMetric[]}) {
   if (data.length < 2) {
     return (
       <div className="h-[210px] flex items-center justify-center text-xs text-slate-500 dark:text-slate-400">
-        Eğitim eğrisini görmek için en az 1 öz-eğitim döngüsü başlatın.
+        Gerçek doğruluk eğrisini görmek için Laboratuvar’da en az bir doğrulama testi çalıştırın.
       </div>
     );
   }
@@ -112,22 +112,18 @@ export function TrainingCurveChart({history}: {history: TrainingMetric[]}) {
   const xAt = (i: number) => padL + (i / (data.length - 1)) * iw;
   const yAt = (val: number) => padT + (1 - Math.max(0, Math.min(1, val))) * ih;
 
-  const confPath = data
-    .map((d, i) => `${i === 0 ? 'M' : 'L'} ${xAt(i).toFixed(1)} ${yAt(d.avgConfidence).toFixed(1)}`)
+  const accPath = data
+    .map((d, i) => `${i === 0 ? 'M' : 'L'} ${xAt(i).toFixed(1)} ${yAt(d.benchmarkAccuracy / 100).toFixed(1)}`)
     .join(' ');
-  const lossPath = data
-    .map((d, i) => `${i === 0 ? 'M' : 'L'} ${xAt(i).toFixed(1)} ${yAt(d.lossProxy).toFixed(1)}`)
+  const errPath = data
+    .map((d, i) => `${i === 0 ? 'M' : 'L'} ${xAt(i).toFixed(1)} ${yAt(d.measuredErrorRate).toFixed(1)}`)
     .join(' ');
 
   const hovered = hoverIdx !== null ? data[hoverIdx] : null;
 
   return (
     <div className="relative w-full">
-      <svg
-        viewBox={`0 0 ${w} ${h}`}
-        className="w-full h-auto"
-        onMouseLeave={() => setHoverIdx(null)}
-      >
+      <svg viewBox={`0 0 ${w} ${h}`} className="w-full h-auto" onMouseLeave={() => setHoverIdx(null)}>
         {[0, 0.25, 0.5, 0.75, 1].map((g) => (
           <g key={g}>
             <line
@@ -149,10 +145,8 @@ export function TrainingCurveChart({history}: {history: TrainingMetric[]}) {
           </g>
         ))}
 
-        {/* Confidence curve */}
-        <path d={confPath} fill="none" stroke="#38BDF8" strokeWidth="2" />
-        {/* Loss curve */}
-        <path d={lossPath} fill="none" stroke="#E8A849" strokeWidth="2" strokeDasharray="4 4" />
+        <path d={accPath} fill="none" stroke="#38BDF8" strokeWidth="2" />
+        <path d={errPath} fill="none" stroke="#E8A849" strokeWidth="2" strokeDasharray="4 4" />
 
         {hoverIdx !== null && hovered && (
           <g>
@@ -164,12 +158,11 @@ export function TrainingCurveChart({history}: {history: TrainingMetric[]}) {
               className="stroke-slate-400/50"
               strokeWidth="1"
             />
-            <circle cx={xAt(hoverIdx)} cy={yAt(hovered.avgConfidence)} r="4" fill="#38BDF8" />
-            <circle cx={xAt(hoverIdx)} cy={yAt(hovered.lossProxy)} r="4" fill="#E8A849" />
+            <circle cx={xAt(hoverIdx)} cy={yAt(hovered.benchmarkAccuracy / 100)} r="4" fill="#38BDF8" />
+            <circle cx={xAt(hoverIdx)} cy={yAt(hovered.measuredErrorRate)} r="4" fill="#E8A849" />
           </g>
         )}
 
-        {/* Interactive invisible hit columns */}
         {data.map((_, i) => (
           <rect
             key={i}
@@ -183,10 +176,10 @@ export function TrainingCurveChart({history}: {history: TrainingMetric[]}) {
         ))}
 
         <text x={padL} y={h - 8} className="fill-slate-400 font-mono text-[9px]">
-          Döngü {data[0].epoch}
+          Ölçüm 1
         </text>
         <text x={w - padR} y={h - 8} textAnchor="end" className="fill-slate-400 font-mono text-[9px]">
-          Döngü {data[data.length - 1].epoch}
+          Ölçüm {data.length}
         </text>
       </svg>
 
@@ -194,17 +187,16 @@ export function TrainingCurveChart({history}: {history: TrainingMetric[]}) {
         <div className="flex items-center gap-4">
           <span className="inline-flex items-center gap-1.5">
             <span className="w-3 h-0.5 bg-[#38BDF8] inline-block" />
-            Ortalama güven
+            Test doğruluğu
           </span>
           <span className="inline-flex items-center gap-1.5">
             <span className="w-3 h-0.5 border-t border-dashed border-[#E8A849] inline-block" />
-            Belirsizlik (kayıp)
+            Gerçek Brier hatası
           </span>
         </div>
         {hovered && (
           <span className="text-slate-700 dark:text-slate-200">
-            Döngü {hovered.epoch} · Güven {Math.round(hovered.avgConfidence * 100)}% · Kayıp{' '}
-            {Math.round(hovered.lossProxy * 100)}% · +{hovered.inferredCount} çıkarım
+            Doğruluk %{hovered.benchmarkAccuracy} · Brier hatası {hovered.measuredErrorRate.toFixed(3)} · +{hovered.inferredCount} hipotez
           </span>
         )}
       </div>

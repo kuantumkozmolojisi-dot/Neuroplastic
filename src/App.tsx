@@ -1,13 +1,15 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
   Activity,
-  BookOpen,
+  Database,
+  FlaskConical,
   MessageSquare,
   Moon,
   Network,
   Sun,
 } from 'lucide-react';
 import {
+  addBenchmarkItem,
   addManualRelation,
   addResponseRule,
   applyFeedback,
@@ -15,6 +17,7 @@ import {
   computeEvolution,
   createBlankState,
   createInitialState,
+  deleteBenchmarkItem,
   deleteConcept,
   deleteEdge,
   deleteResponseRule,
@@ -23,25 +26,43 @@ import {
   importStateJSON,
   installKnowledgePack,
   loadState,
+  normalizeLoadedState,
   processUserInput,
   runSelfTrainingEpochs,
-  saveState,
 } from './engine/kozaEngine';
+import {
+  analyzeResearchSource,
+  detectContradictions,
+  mergeDuplicateConcepts,
+  recordEdgeReview,
+  resolveContradiction,
+  runBenchmarkEvaluation,
+} from './engine/labEngine';
+import {
+  createMemorySnapshot,
+  deleteMemorySnapshot,
+  listMemorySnapshots,
+  loadStateFromIndexedDB,
+  restoreMemorySnapshot,
+  saveStateToIndexedDB,
+} from './engine/memoryDb';
 import {foldTurkish} from './engine/turkishNlp';
-import {KozaMemoryState, RelationType} from './engine/types';
+import {KozaMemoryState, MemorySnapshotMeta, RelationType} from './engine/types';
 import {ChatView} from './components/ChatView';
 import {GraphView} from './components/GraphView';
-import {TrainingView} from './components/TrainingView';
+import {LabView} from './components/LabView';
+import {MemoryView} from './components/MemoryView';
 import {EvolutionView} from './components/EvolutionView';
 import {PWAInstallButton} from './components/PWAInstallButton';
 import {OfflineIndicator} from './components/OfflineIndicator';
 
-type TabId = 'sohbet' | 'ag' | 'egitim' | 'evrim';
+type TabId = 'sohbet' | 'ag' | 'lab' | 'hafiza' | 'evrim';
 
 const NAV_ITEMS: Array<{id: TabId; label: string; icon: typeof MessageSquare}> = [
   {id: 'sohbet', label: 'Sohbet', icon: MessageSquare},
   {id: 'ag', label: 'Zihin Ağı', icon: Network},
-  {id: 'egitim', label: 'Eğitim', icon: BookOpen},
+  {id: 'lab', label: 'Laboratuvar', icon: FlaskConical},
+  {id: 'hafiza', label: 'Hafıza', icon: Database},
   {id: 'evrim', label: 'Evrim', icon: Activity},
 ];
 
@@ -64,6 +85,7 @@ function speakTurkish(text: string) {
 
 export default function App() {
   const [state, setState] = useState<KozaMemoryState>(() => loadState());
+  const [snapshots, setSnapshots] = useState<MemorySnapshotMeta[]>([]);
   const [activeTab, setActiveTab] = useState<TabId>('sohbet');
   const [isDark, setIsDark] = useState<boolean>(() => {
     try {
@@ -74,10 +96,41 @@ export default function App() {
     }
     return true;
   });
+
   const lastActivityRef = useRef<number>(Date.now());
+  const stateRef = useRef<KozaMemoryState>(state);
+  const hydratedRef = useRef<boolean>(false);
+
+  stateRef.current = state;
 
   const evolution = useMemo(() => computeEvolution(state), [state]);
 
+  // Hydrate persistent state & versioned snapshots from IndexedDB on mount
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const [stored, snaps] = await Promise.all([
+        loadStateFromIndexedDB(),
+        listMemorySnapshots(),
+      ]);
+      if (cancelled) return;
+      if (stored) {
+        const normalized = normalizeLoadedState(stored);
+        stateRef.current = normalized;
+        setState(normalized);
+      } else {
+        // Migrate initial/localStorage state into IndexedDB
+        await saveStateToIndexedDB(stateRef.current);
+      }
+      setSnapshots(snaps);
+      hydratedRef.current = true;
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Theme sync
   useEffect(() => {
     const root = document.documentElement;
     if (isDark) root.classList.add('dark');
@@ -91,10 +144,16 @@ export default function App() {
     if (metaTheme) metaTheme.setAttribute('content', isDark ? '#090C11' : '#F6F8FB');
   }, [isDark]);
 
+  // Debounced persistence to IndexedDB (+ compact localStorage mirror)
   useEffect(() => {
-    saveState(state);
+    if (!hydratedRef.current) return;
+    const timer = window.setTimeout(() => {
+      void saveStateToIndexedDB(state);
+    }, 300);
+    return () => window.clearTimeout(timer);
   }, [state]);
 
+  // Autonomous analytical reflection when idle
   useEffect(() => {
     if (!state.autonomousMode) return;
     const timer = window.setInterval(() => {
@@ -150,35 +209,65 @@ export default function App() {
     });
   }, []);
 
-  const handleRunEpochs = useCallback((count: number) => {
-    lastActivityRef.current = Date.now();
-    let result = {inferred: 0, pruned: 0, aligned: 0, finalLoss: 0.5};
-    setState((prev) => {
-      const run = runSelfTrainingEpochs(prev, count);
-      result = run.summary;
-      return run.state;
-    });
-    return result;
-  }, []);
-
   const handleQuickTrain = useCallback(() => {
     lastActivityRef.current = Date.now();
     setState((prev) => runSelfTrainingEpochs(prev, 5).state);
   }, []);
 
+  const handleRunBenchmark = useCallback(() => {
+    lastActivityRef.current = Date.now();
+    setState((prev) => runBenchmarkEvaluation(prev).state);
+  }, []);
+
+  const handleScanContradictions = useCallback((): number => {
+    lastActivityRef.current = Date.now();
+    const res = detectContradictions(stateRef.current);
+    stateRef.current = res.state;
+    setState(res.state);
+    return res.conflictsFound;
+  }, []);
+
+  const handleResolveContradiction = useCallback(
+    (edgeId: string, action: 'keep' | 'reject') => {
+      lastActivityRef.current = Date.now();
+      setState((prev) => resolveContradiction(prev, edgeId, action));
+    },
+    [],
+  );
+
+  const handleRecordReview = useCallback((edgeId: string, remembered: boolean) => {
+    lastActivityRef.current = Date.now();
+    setState((prev) => recordEdgeReview(prev, edgeId, remembered));
+  }, []);
+
+  const handleAddBenchmark = useCallback(
+    (
+      question: string,
+      subjectLabel: string,
+      expectedKeywords: string,
+      relation?: RelationType,
+    ) => {
+      lastActivityRef.current = Date.now();
+      setState((prev) => addBenchmarkItem(prev, question, subjectLabel, expectedKeywords, relation));
+    },
+    [],
+  );
+
+  const handleDeleteBenchmark = useCallback((itemId: string) => {
+    lastActivityRef.current = Date.now();
+    setState((prev) => deleteBenchmarkItem(prev, itemId));
+  }, []);
+
   const handleBulkTeach = useCallback((text: string) => {
     lastActivityRef.current = Date.now();
-    let result = {addedConcepts: 0, addedEdges: 0, sentences: 0};
-    setState((prev) => {
-      const res = bulkTeachText(prev, text);
-      result = {
-        addedConcepts: res.addedConcepts,
-        addedEdges: res.addedEdges,
-        sentences: res.sentences,
-      };
-      return res.state;
-    });
-    return result;
+    const res = bulkTeachText(stateRef.current, text);
+    stateRef.current = res.state;
+    setState(res.state);
+    return {
+      addedConcepts: res.addedConcepts,
+      addedEdges: res.addedEdges,
+      sentences: res.sentences,
+    };
   }, []);
 
   const handleAddRelation = useCallback(
@@ -191,13 +280,10 @@ export default function App() {
 
   const handleInstallPack = useCallback((packId: string) => {
     lastActivityRef.current = Date.now();
-    let result = {addedConcepts: 0, addedEdges: 0};
-    setState((prev) => {
-      const res = installKnowledgePack(prev, packId);
-      result = {addedConcepts: res.addedConcepts, addedEdges: res.addedEdges};
-      return res.state;
-    });
-    return result;
+    const res = installKnowledgePack(stateRef.current, packId);
+    stateRef.current = res.state;
+    setState(res.state);
+    return {addedConcepts: res.addedConcepts, addedEdges: res.addedEdges};
   }, []);
 
   const handleAddRule = useCallback((trigger: string, response: string) => {
@@ -220,21 +306,62 @@ export default function App() {
     setState((prev) => deleteEdge(prev, id));
   }, []);
 
+  const handleMergeDuplicates = useCallback((): number => {
+    lastActivityRef.current = Date.now();
+    const res = mergeDuplicateConcepts(stateRef.current);
+    stateRef.current = res.state;
+    setState(res.state);
+    return res.mergedCount;
+  }, []);
+
+  const handleRunResearch = useCallback((topic: string, text: string) => {
+    lastActivityRef.current = Date.now();
+    setState((prev) => analyzeResearchSource(prev, topic, text).state);
+  }, []);
+
+  const handleCreateSnapshot = useCallback(async (label?: string) => {
+    const meta = await createMemorySnapshot(stateRef.current, label);
+    if (meta) {
+      const updated = await listMemorySnapshots();
+      setSnapshots(updated);
+    }
+  }, []);
+
+  const handleRestoreSnapshot = useCallback(async (id: string) => {
+    const payload = await restoreMemorySnapshot(id);
+    if (!payload) return;
+    const normalized = normalizeLoadedState(payload);
+    stateRef.current = normalized;
+    setState(normalized);
+    await saveStateToIndexedDB(normalized);
+  }, []);
+
+  const handleDeleteSnapshot = useCallback(async (id: string) => {
+    await deleteMemorySnapshot(id);
+    const updated = await listMemorySnapshots();
+    setSnapshots(updated);
+  }, []);
+
   const handleImportState = useCallback((json: string) => {
     const imported = importStateJSON(json);
     if (!imported) return false;
+    stateRef.current = imported;
     setState(imported);
     return true;
   }, []);
 
   const handleResetState = useCallback(() => {
     lastActivityRef.current = Date.now();
-    setState(createInitialState());
+    const fresh = createInitialState();
+    stateRef.current = fresh;
+    setState(fresh);
   }, []);
 
   const handleStartBlank = useCallback(() => {
     lastActivityRef.current = Date.now();
-    setState(createBlankState());
+    const blank = createBlankState();
+    stateRef.current = blank;
+    setState(blank);
   }, []);
 
   const handleToggleAutonomous = useCallback(() => {
@@ -323,19 +450,36 @@ export default function App() {
             onRunQuickTrain={handleQuickTrain}
           />
         )}
-        {activeTab === 'egitim' && (
-          <TrainingView
+        {activeTab === 'lab' && (
+          <LabView
             state={state}
-            onRunEpochs={handleRunEpochs}
+            onRunBenchmark={handleRunBenchmark}
+            onScanContradictions={handleScanContradictions}
+            onResolveContradiction={handleResolveContradiction}
+            onRecordReview={handleRecordReview}
+            onAddBenchmark={handleAddBenchmark}
+            onDeleteBenchmark={handleDeleteBenchmark}
+            onRunSelfTrain={handleQuickTrain}
+          />
+        )}
+        {activeTab === 'hafiza' && (
+          <MemoryView
+            state={state}
+            snapshots={snapshots}
             onBulkTeach={handleBulkTeach}
             onAddRelation={handleAddRelation}
             onInstallPack={handleInstallPack}
             onAddRule={handleAddRule}
             onDeleteRule={handleDeleteRule}
             onDeleteConcept={handleDeleteConcept}
+            onMergeDuplicates={handleMergeDuplicates}
+            onRunResearch={handleRunResearch}
             onImportState={handleImportState}
             onResetState={handleResetState}
             onStartBlank={handleStartBlank}
+            onCreateSnapshot={handleCreateSnapshot}
+            onRestoreSnapshot={handleRestoreSnapshot}
+            onDeleteSnapshot={handleDeleteSnapshot}
           />
         )}
         {activeTab === 'evrim' && (
@@ -349,7 +493,7 @@ export default function App() {
 
       <footer className="hidden md:block border-t border-slate-200 dark:border-slate-800/80">
         <div className="max-w-[1400px] mx-auto px-6 py-3 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-          <span>Koza · Tamamen yerel, sıfır dış API · Veriler yalnızca cihazınızda saklanır</span>
+          <span>Koza · Tamamen yerel, sıfır dış API · Dört katmanlı hafıza (IndexedDB)</span>
           <button
             type="button"
             onClick={() => setIsDark((d) => !d)}
@@ -363,7 +507,7 @@ export default function App() {
 
       <nav
         aria-label="Ana gezinme"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-14 pb-safe border-t border-slate-200 dark:border-slate-800 bg-[#F6F8FB]/95 dark:bg-[#090C11]/95 backdrop-blur-md grid grid-cols-4 items-center"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-14 pb-safe border-t border-slate-200 dark:border-slate-800 bg-[#F6F8FB]/95 dark:bg-[#090C11]/95 backdrop-blur-md grid grid-cols-5 items-center"
       >
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;

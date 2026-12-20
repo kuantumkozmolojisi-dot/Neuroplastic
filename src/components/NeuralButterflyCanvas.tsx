@@ -676,7 +676,7 @@ export function NeuralButterflyCanvas({
               const fx = dx * force;
               const fy = dy * force;
               a.vx -= fx;
-              a.vy += -fy;
+              a.vy -= fy;
               if (b !== dragNodeRef.current) {
                 b.vx += fx;
                 b.vy += fy;
@@ -719,7 +719,8 @@ export function NeuralButterflyCanvas({
 
         const isNodeVisible = (n: SimNode) => {
           if (filt === 'all') return true;
-          if (filt === 'learned') return n.origin === 'kullanici' || n.origin === 'metin';
+          if (filt === 'learned')
+            return n.origin === 'kullanici' || n.origin === 'metin' || n.origin === 'arastirma';
           if (filt === 'inferred') {
             return st.edges.some(
               (e) => e.origin === 'cikarim' && (e.source === n.id || e.target === n.id),
@@ -754,13 +755,15 @@ export function NeuralButterflyCanvas({
               : 0.12 + e.myelination * 0.18;
 
           // Subtle soft outer myelin sheath glow on reinforced/highlighted pathways
-          if (highlighted || e.myelination > 0.68) {
+          if (highlighted || e.myelination > 0.68 || e.verificationStatus === 'celiskili') {
             ctx.strokeStyle =
-              e.relation === 'opposite'
-                ? `rgba(244,63,94,${0.12 * glow})`
-                : e.origin === 'cikarim' || e.relation === 'phonetic'
-                  ? `rgba(56,189,248,${0.12 * glow})`
-                  : `rgba(232,168,73,${0.13 * glow})`;
+              e.verificationStatus === 'celiskili' || e.relation === 'opposite'
+                ? `rgba(244,63,94,${(e.verificationStatus === 'celiskili' ? 0.22 : 0.12) * glow})`
+                : e.verificationStatus === 'dogrulandi'
+                  ? `rgba(52,211,153,${0.12 * glow})`
+                  : e.origin === 'cikarim' || e.relation === 'phonetic'
+                    ? `rgba(56,189,248,${0.12 * glow})`
+                    : `rgba(232,168,73,${0.13 * glow})`;
             ctx.lineWidth = (4.2 + e.myelination * 2.5);
             ctx.beginPath();
             ctx.moveTo(a.x, a.y);
@@ -769,23 +772,28 @@ export function NeuralButterflyCanvas({
           }
 
           ctx.strokeStyle =
-            e.relation === 'opposite'
-              ? `rgba(244,63,94,${highlighted ? 0.85 : 0.35})`
-              : e.origin === 'cikarim'
-                ? `rgba(129,140,248,${baseAlpha * (dark ? 1.2 : 1.05)})`
-                : e.origin === 'otomatik' || e.relation === 'phonetic'
-                  ? `rgba(56,189,248,${baseAlpha * (dark ? 1.25 : 1.0)})`
-                  : highlighted
-                    ? `rgba(232,168,73,${0.82})`
-                    : dark
-                      ? `rgba(148,163,184,${baseAlpha})`
-                      : `rgba(15,23,42,${baseAlpha * 0.85})`;
+            e.verificationStatus === 'celiskili' || e.relation === 'opposite'
+              ? `rgba(244,63,94,${highlighted || e.verificationStatus === 'celiskili' ? 0.85 : 0.35})`
+              : e.verificationStatus === 'dogrulandi' && highlighted
+                ? `rgba(52,211,153,${0.82})`
+                : e.origin === 'cikarim'
+                  ? `rgba(129,140,248,${baseAlpha * (dark ? 1.2 : 1.05)})`
+                  : e.origin === 'otomatik' || e.relation === 'phonetic'
+                    ? `rgba(56,189,248,${baseAlpha * (dark ? 1.25 : 1.0)})`
+                    : highlighted
+                      ? `rgba(232,168,73,${0.82})`
+                      : dark
+                        ? `rgba(148,163,184,${baseAlpha})`
+                        : `rgba(15,23,42,${baseAlpha * 0.85})`;
 
-          if (e.origin === 'cikarim' || e.relation === 'phonetic') {
+          if (e.verificationStatus === 'celiskili') {
+            ctx.setLineDash([4, 4]);
+            ctx.lineDashOffset = -t * 14;
+          } else if (e.origin === 'cikarim' || e.relation === 'phonetic') {
             ctx.setLineDash([5, 5]);
             ctx.lineDashOffset = -t * 9;
           }
-          ctx.lineWidth = (highlighted ? 1.85 : 0.8 + e.myelination * 0.9);
+          ctx.lineWidth = (highlighted || e.verificationStatus === 'celiskili' ? 1.85 : 0.8 + e.myelination * 0.9);
           ctx.beginPath();
           ctx.moveTo(a.x, a.y);
           ctx.quadraticCurveTo(ctrl.cx, ctrl.cy, b.x, b.y);
@@ -809,13 +817,15 @@ export function NeuralButterflyCanvas({
           const ctrl = getAxonControl(a.x, a.y, b.x, b.y, p.edgeId);
 
           const colRGB =
-            p.kind === 'growth'
-              ? '246,196,109' // warm gold sprouting growth cone
-              : p.kind === 'inferred'
-                ? '129,140,248' // indigo transitive inference
-                : p.kind === 'ltp'
-                  ? '52,211,153' // emerald LTP reinforcement
-                  : '56,189,248'; // cerulean action potential spike
+            p.kind === 'conflict'
+              ? '244,63,94' // rose contradiction alert
+              : p.kind === 'growth'
+                ? '246,196,109' // warm gold sprouting growth cone
+                : p.kind === 'inferred'
+                  ? '129,140,248' // indigo transitive inference
+                  : p.kind === 'ltp'
+                    ? '52,211,153' // emerald LTP reinforcement
+                    : '56,189,248'; // cerulean action potential spike
 
           if (p.kind === 'growth') {
             // Draw sprouting axon growing progressively from 0 -> clamped with branching filopodia
@@ -893,7 +903,7 @@ export function NeuralButterflyCanvas({
               ? '232,168,73'
               : n.origin === 'metin' || n.origin === 'paket'
                 ? '56,189,248'
-                : n.origin === 'cikarim'
+                : n.origin === 'cikarim' || n.origin === 'arastirma'
                   ? '129,140,248'
                   : dark
                     ? '203,213,225'

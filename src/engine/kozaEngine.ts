@@ -6,10 +6,12 @@ import {
   EvolutionSnapshot,
   IntentType,
   KozaMemoryState,
+  LabBenchmarkItem,
   MoodId,
   NeuralPulseEvent,
   RelationType,
   ResponseRule,
+  StageGate,
   StageId,
   SynapticEdge,
   TokenAnalysis,
@@ -30,8 +32,15 @@ import {
   tokenizeRaw,
   TURKISH_STOPWORDS,
 } from './turkishNlp';
-import {buildSeedConcepts, buildSeedEdges, buildSeedRules, getSeedCorpus} from './seedKnowledge';
+import {
+  buildSeedBenchmark,
+  buildSeedConcepts,
+  buildSeedEdges,
+  buildSeedRules,
+  getSeedCorpus,
+} from './seedKnowledge';
 import {KNOWLEDGE_PACKS} from './extensionPacks';
+import {detectContradictions, runBenchmarkEvaluation} from './labEngine';
 
 export const STORAGE_KEY = 'koza_autonomous_mind_v1';
 
@@ -48,44 +57,41 @@ export const RELATION_LABELS: Record<RelationType, string> = {
   phonetic: 'sescil yakınlık',
 };
 
+export const VERIFICATION_LABELS = {
+  dogrulandi: 'Doğrulandı',
+  hipotez: 'Hipotez (Sınanmadı)',
+  celiskili: 'Çelişkili',
+  duzeltildi: 'Düzeltildi',
+};
+
 export const STAGE_META: Record<
   StageId,
-  {index: number; label: string; subtitle: string; minScore: number; nextScore: number | null}
+  {index: number; label: string; subtitle: string}
 > = {
   yumurta: {
     index: 0,
     label: 'Yumurta',
-    subtitle: 'İlk kıvılcım, sessiz bekleme ve kavram tohumları.',
-    minScore: 0,
-    nextScore: 48,
+    subtitle: 'Temel kelime ve kavramları kaydetmeye başlar.',
   },
   larva: {
     index: 1,
     label: 'Larva',
-    subtitle: 'Her yeni kelimeyi iştahla toplayan öğrenme evresi.',
-    minScore: 48,
-    nextScore: 105,
+    subtitle: 'Kavramlar arası ilişkileri ve kaynaklarını kurar.',
   },
   tirtil: {
     index: 2,
     label: 'Tırtıl',
-    subtitle: 'Örüntüler, duygular ve cümle bağları şekilleniyor.',
-    minScore: 105,
-    nextScore: 185,
+    subtitle: 'Bağlamı korur, bilgileri gerçek testlerde hatırlar.',
   },
   koza: {
     index: 3,
     label: 'Koza',
-    subtitle: 'İçsel pekiştirme, örtük çıkarım ve derin ağ örülüşü.',
-    minScore: 185,
-    nextScore: 290,
+    subtitle: 'Kendi bilgilerini test eder, çelişkileri ve hataları düzeltir.',
   },
   kelebek: {
     index: 4,
     label: 'Kelebek',
-    subtitle: 'Özgün çağrışımlar, zarif benzetmeler ve hafif sohbet.',
-    minScore: 290,
-    nextScore: null,
+    subtitle: 'Bağımsız testlerde doğrulanmış yüksek doğrulukla çıkarım yapar.',
   },
 };
 
@@ -96,6 +102,8 @@ export const MOOD_LABELS: Record<MoodId, string> = {
   sevinc: 'Canlı',
   dusunceli: 'Düşünceli',
 };
+
+const PRONOUN_TOKENS = new Set(['o', 'bu', 'su', 'onu', 'onun', 'bunu', 'bunun', 'sunu', 'ona', 'buna']);
 
 function makeId(prefix: string): string {
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
@@ -119,15 +127,65 @@ function trainMarkovOnText(state: KozaMemoryState, text: string): void {
   }
 }
 
+export function normalizeLoadedState(parsed: Partial<KozaMemoryState>): KozaMemoryState {
+  const base = createInitialState();
+  const now = Date.now();
+  const concepts: Record<string, ConceptNode> = {};
+  for (const [k, v] of Object.entries(parsed.concepts || {})) {
+    concepts[k] = {
+      ...v,
+      membranePotential: typeof v.membranePotential === 'number' ? v.membranePotential : 0,
+      phonetic: v.phonetic || computePhoneticProfile(v.label),
+      senses: Array.isArray(v.senses) ? v.senses : [],
+      revisions: Array.isArray(v.revisions) ? v.revisions : [],
+      sourceLabel: v.sourceLabel || (v.origin === 'cekirdek' ? 'Çekirdek sözlük' : 'Kullanıcı'),
+      verificationStatus: v.verificationStatus || 'hipotez',
+    };
+  }
+  const edges: SynapticEdge[] = (parsed.edges || []).map((e) => ({
+    ...e,
+    myelination: typeof e.myelination === 'number' ? e.myelination : Math.min(0.95, 0.25 + e.weight * 0.6),
+    verificationStatus: e.verificationStatus || 'hipotez',
+    sourceLabel: e.sourceLabel || (e.origin === 'cekirdek' ? 'Çekirdek sözlük' : 'Kullanıcı'),
+    reviewIntervalHours: typeof e.reviewIntervalHours === 'number' ? e.reviewIntervalHours : 6,
+    easeFactor: typeof e.easeFactor === 'number' ? e.easeFactor : 2.5,
+    nextReviewAt: typeof e.nextReviewAt === 'number' ? e.nextReviewAt : now,
+    correctStreak: typeof e.correctStreak === 'number' ? e.correctStreak : 0,
+    lapses: typeof e.lapses === 'number' ? e.lapses : 0,
+  }));
+  return {
+    ...base,
+    ...parsed,
+    version: 3,
+    concepts,
+    edges,
+    experiences: Array.isArray(parsed.experiences) ? parsed.experiences : [],
+    benchmarkItems:
+      Array.isArray(parsed.benchmarkItems) && parsed.benchmarkItems.length > 0
+        ? parsed.benchmarkItems
+        : base.benchmarkItems,
+    labReports: Array.isArray(parsed.labReports) ? parsed.labReports : [],
+    researchReports: Array.isArray(parsed.researchReports) ? parsed.researchReports : [],
+    installedPacks: Array.isArray(parsed.installedPacks) ? parsed.installedPacks : [],
+    errorsCorrectedCount: typeof parsed.errorsCorrectedCount === 'number' ? parsed.errorsCorrectedCount : 0,
+    lastReferentId: parsed.lastReferentId ?? null,
+    recentPulses: [],
+  };
+}
+
 export function createBlankState(): KozaMemoryState {
   const now = Date.now();
   return {
-    version: 2,
+    version: 3,
     createdAt: now,
     updatedAt: now,
     concepts: {},
     edges: [],
     rules: [],
+    experiences: [],
+    benchmarkItems: [],
+    labReports: [],
+    researchReports: [],
     installedPacks: [],
     markovBigram: {},
     markovTrigram: {},
@@ -135,7 +193,7 @@ export function createBlankState(): KozaMemoryState {
       {
         id: makeId('msg'),
         role: 'koza',
-        text: 'Tamamen boş bir zihin olarak uyandım. Hiçbir hazır kelime veya dış API yok — yazdığın ilk rastgele kelime benim ilk nöronum olacak.',
+        text: 'Tamamen boş bir zihin olarak uyandım. Hiçbir hazır kelime, test veya dış API yok — yazdığın ilk kelime ilk nöronum olacak. İstersen Laboratuvar sekmesinde kendi doğrulama testlerini de ekleyebilirsin.',
         timestamp: now,
       },
     ],
@@ -148,7 +206,8 @@ export function createBlankState(): KozaMemoryState {
         edgeCount: 0,
         avgConfidence: 0,
         networkDensity: 0,
-        lossProxy: 1.0,
+        measuredErrorRate: 1.0,
+        benchmarkAccuracy: 0,
         inferredCount: 0,
         prunedCount: 0,
         alignedPairs: 0,
@@ -159,7 +218,9 @@ export function createBlankState(): KozaMemoryState {
     positiveFeedbackCount: 0,
     negativeFeedbackCount: 0,
     totalEpochs: 0,
+    errorsCorrectedCount: 0,
     lastTopicIds: [],
+    lastReferentId: null,
     autonomousMode: true,
     voiceEnabled: false,
     lastSignalIds: [],
@@ -173,14 +234,19 @@ export function createInitialState(): KozaMemoryState {
   const concepts = buildSeedConcepts(now);
   const edges = buildSeedEdges(concepts, now);
   const rules = buildSeedRules(now);
+  const benchmarkItems = buildSeedBenchmark(now);
 
   const state: KozaMemoryState = {
-    version: 2,
+    version: 3,
     createdAt: now,
     updatedAt: now,
     concepts,
     edges,
     rules,
+    experiences: [],
+    benchmarkItems,
+    labReports: [],
+    researchReports: [],
     installedPacks: [],
     markovBigram: {},
     markovTrigram: {},
@@ -188,10 +254,11 @@ export function createInitialState(): KozaMemoryState {
     thoughts: [
       {
         id: makeId('th'),
-        text: 'Henüz sessiz bir larva gibiyim. Bana tamamen rastgele bir kelime yazsan bile yeni bir nöron oluşturup en yakın yollarla bağlarım.',
-        concepts: ['larva', 'kelime', 'bağlantı'],
-        stage: 'yumurta',
+        text: 'Çekirdek bağlantılarım henüz hipotez aşamasında. Laboratuvar testini çalıştırarak gerçekten hangilerini bildiğimi ölçebilirsin.',
+        concepts: ['koza', 'öğrenme', 'bağlantı'],
+        stage: 'larva',
         timestamp: now,
+        kind: 'hipotez',
       },
     ],
     trainingHistory: [],
@@ -200,7 +267,9 @@ export function createInitialState(): KozaMemoryState {
     positiveFeedbackCount: 0,
     negativeFeedbackCount: 0,
     totalEpochs: 0,
+    errorsCorrectedCount: 0,
     lastTopicIds: ['koza', 'kelebek'],
+    lastReferentId: 'koza',
     autonomousMode: true,
     voiceEnabled: false,
     lastSignalIds: ['koza', 'larva'],
@@ -212,7 +281,6 @@ export function createInitialState(): KozaMemoryState {
     trainMarkovOnText(state, line);
   }
 
-  const evo = computeEvolution(state);
   state.trainingHistory.push({
     epoch: 0,
     timestamp: now,
@@ -220,7 +288,8 @@ export function createInitialState(): KozaMemoryState {
     edgeCount: state.edges.length,
     avgConfidence: 0.72,
     networkDensity: computeNetworkDensity(state),
-    lossProxy: 0.92,
+    measuredErrorRate: 0.5,
+    benchmarkAccuracy: 0,
     inferredCount: 0,
     prunedCount: 0,
     alignedPairs: 0,
@@ -229,7 +298,7 @@ export function createInitialState(): KozaMemoryState {
   state.messages.push({
     id: makeId('msg'),
     role: 'koza',
-    text: 'Merhaba. Ben Koza. Hiçbir dış API olmadan tamamen senin cihazında yaşayan ve yazdığın her kelimeden yeni nöral yollar ören bir zihinim. Rastgele bir kelime yaz, hemen yeni bir nöron olarak ağa bağlayıp animasyonla canlandırayım.',
+    text: 'Merhaba, ben Koza 2.0. Tamamen cihazında yaşayan, hiçbir dış API kullanmayan yerel bir zihin sistemiyim. Artık öğrettiğin her bilginin kaynağını ve kanıtını saklıyor, zamirleri ("o", "bu") takip ediyor ve **Laboratuvar** sekmesinde bağımsız testlerle gerçek doğruluğumu ölçüyorum.',
     timestamp: now,
     trace: {
       intent: 'greeting',
@@ -242,7 +311,7 @@ export function createInitialState(): KozaMemoryState {
       learnedItems: [],
       moodAfter: 'merak',
       confidence: 0.85,
-      stageAtTime: evo.stage,
+      stageAtTime: 'larva',
       recalledFromMemory: true,
       neuralPathwayCount: 2,
     },
@@ -259,27 +328,7 @@ export function loadState(): KozaMemoryState {
     if (!parsed || !parsed.concepts || !Array.isArray(parsed.edges)) {
       return createInitialState();
     }
-    const base = createInitialState();
-    const concepts: Record<string, ConceptNode> = {};
-    for (const [k, v] of Object.entries(parsed.concepts)) {
-      concepts[k] = {
-        ...v,
-        membranePotential: typeof v.membranePotential === 'number' ? v.membranePotential : 0,
-        phonetic: v.phonetic || computePhoneticProfile(v.label),
-      };
-    }
-    const edges: SynapticEdge[] = parsed.edges.map((e) => ({
-      ...e,
-      myelination: typeof e.myelination === 'number' ? e.myelination : Math.min(0.95, 0.25 + e.weight * 0.6),
-    }));
-    return {
-      ...base,
-      ...parsed,
-      concepts,
-      edges,
-      installedPacks: Array.isArray(parsed.installedPacks) ? parsed.installedPacks : [],
-      recentPulses: [],
-    };
+    return normalizeLoadedState(parsed);
   } catch {
     return createInitialState();
   }
@@ -289,10 +338,11 @@ export function saveState(state: KozaMemoryState): void {
   try {
     const compact: KozaMemoryState = {
       ...state,
-      messages: state.messages.slice(-120),
-      thoughts: state.thoughts.slice(-50),
-      trainingHistory: state.trainingHistory.slice(-120),
-      recentPulses: [], // transient animation queue, never bloat storage
+      messages: state.messages.slice(-140),
+      thoughts: state.thoughts.slice(-60),
+      experiences: state.experiences.slice(-120),
+      trainingHistory: state.trainingHistory.slice(-140),
+      recentPulses: [],
       updatedAt: Date.now(),
     };
     localStorage.setItem(STORAGE_KEY, JSON.stringify(compact));
@@ -313,26 +363,7 @@ export function importStateJSON(jsonText: string): KozaMemoryState | null {
     if (!parsed || typeof parsed !== 'object' || !parsed.concepts || !Array.isArray(parsed.edges)) {
       return null;
     }
-    const concepts: Record<string, ConceptNode> = {};
-    for (const [k, v] of Object.entries(parsed.concepts)) {
-      concepts[k] = {
-        ...v,
-        membranePotential: typeof v.membranePotential === 'number' ? v.membranePotential : 0,
-        phonetic: v.phonetic || computePhoneticProfile(v.label),
-      };
-    }
-    return {
-      ...createInitialState(),
-      ...parsed,
-      concepts,
-      edges: parsed.edges.map((e) => ({
-        ...e,
-        myelination: typeof e.myelination === 'number' ? e.myelination : 0.4,
-      })),
-      installedPacks: Array.isArray(parsed.installedPacks) ? parsed.installedPacks : [],
-      recentPulses: [],
-      updatedAt: Date.now(),
-    };
+    return normalizeLoadedState(parsed);
   } catch {
     return null;
   }
@@ -344,69 +375,112 @@ function computeNetworkDensity(state: KozaMemoryState): number {
   return Math.min(1, state.edges.length / (n * 2.5));
 }
 
+// Capability-Gated Evolution: NO vanity node-spam promotion! Real accuracy & verification required.
 export function computeEvolution(state: KozaMemoryState): EvolutionSnapshot {
   const conceptCount = Object.keys(state.concepts).length;
-  const userConcepts = Object.values(state.concepts).filter(
-    (c) => c.origin === 'kullanici' || c.origin === 'metin',
-  ).length;
   const edgeCount = state.edges.length;
-  const inferredCount = state.edges.filter((e) => e.origin === 'cikarim').length;
-  const markovKeys = Object.keys(state.markovBigram).length;
-  const totalFeedback = state.positiveFeedbackCount + state.negativeFeedbackCount;
-  const feedbackRatio =
-    totalFeedback > 0 ? state.positiveFeedbackCount / totalFeedback : 0.55;
+  const verifiedFactsCount = state.edges.filter((e) => e.verificationStatus === 'dogrulandi').length;
+  const unresolvedConflicts = state.edges.filter((e) => e.verificationStatus === 'celiskili').length;
+  const labRunCount = state.labReports.length;
+  const latestAcc = state.labReports[state.labReports.length - 1]?.accuracyPercent ?? 0;
+  const corrections = state.errorsCorrectedCount;
 
-  const evolutionScore = Math.round(
-    conceptCount * 1.1 +
-      userConcepts * 2.5 +
-      edgeCount * 1.0 +
-      inferredCount * 1.9 +
-      state.rules.length * 4.5 +
-      state.totalEpochs * 2.8 +
-      state.totalInteractions * 1.5 +
-      state.positiveFeedbackCount * 3.0,
-  );
+  const larvaReady = conceptCount >= 5 && edgeCount >= 4;
+  const tirtilReady = larvaReady && labRunCount >= 1 && latestAcc >= 40;
+  const kozaReady = tirtilReady && latestAcc >= 65 && (verifiedFactsCount >= 6 || corrections >= 1);
+  const kelebekReady =
+    kozaReady && latestAcc >= 80 && verifiedFactsCount >= 10 && unresolvedConflicts === 0;
 
   let stage: StageId = 'yumurta';
-  if (evolutionScore >= STAGE_META.kelebek.minScore) stage = 'kelebek';
-  else if (evolutionScore >= STAGE_META.koza.minScore) stage = 'koza';
-  else if (evolutionScore >= STAGE_META.tirtil.minScore) stage = 'tirtil';
-  else if (evolutionScore >= STAGE_META.larva.minScore) stage = 'larva';
+  if (kelebekReady) stage = 'kelebek';
+  else if (kozaReady) stage = 'koza';
+  else if (tirtilReady) stage = 'tirtil';
+  else if (larvaReady) stage = 'larva';
 
   const meta = STAGE_META[stage];
-  const progressPercent = Math.min(100, Math.round((evolutionScore / 290) * 100));
+
+  let gates: StageGate[] = [];
+  let nextStageLabel: string | null = null;
+  if (stage === 'yumurta') {
+    nextStageLabel = 'Larva';
+    gates = [
+      {id: 'c', label: 'Kavram sayısı', current: conceptCount, target: 5, met: conceptCount >= 5},
+      {id: 'e', label: 'Kurulu ilişki', current: edgeCount, target: 4, met: edgeCount >= 4},
+    ];
+  } else if (stage === 'larva') {
+    nextStageLabel = 'Tırtıl';
+    gates = [
+      {id: 'lab', label: 'Laboratuvar testi', current: labRunCount, target: 1, met: labRunCount >= 1},
+      {id: 'acc', label: 'Test doğruluğu (%)', current: latestAcc, target: 40, met: latestAcc >= 40},
+    ];
+  } else if (stage === 'tirtil') {
+    nextStageLabel = 'Koza';
+    gates = [
+      {id: 'acc', label: 'Test doğruluğu (%)', current: latestAcc, target: 65, met: latestAcc >= 65},
+      {
+        id: 'ver',
+        label: 'Doğrulanmış bağ / düzeltme',
+        current: Math.max(verifiedFactsCount, corrections * 6),
+        target: 6,
+        met: verifiedFactsCount >= 6 || corrections >= 1,
+      },
+    ];
+  } else if (stage === 'koza') {
+    nextStageLabel = 'Kelebek';
+    gates = [
+      {id: 'acc', label: 'Test doğruluğu (%)', current: latestAcc, target: 80, met: latestAcc >= 80},
+      {id: 'ver', label: 'Doğrulanmış bilgi', current: verifiedFactsCount, target: 10, met: verifiedFactsCount >= 10},
+      {
+        id: 'conf',
+        label: 'Açık çelişki (0 olmalı)',
+        current: unresolvedConflicts,
+        target: 0,
+        met: unresolvedConflicts === 0,
+      },
+    ];
+  } else {
+    nextStageLabel = null;
+    gates = [
+      {id: 'acc', label: 'Test doğruluğu (%)', current: latestAcc, target: 80, met: latestAcc >= 80},
+      {id: 'ver', label: 'Doğrulanmış bilgi', current: verifiedFactsCount, target: 10, met: verifiedFactsCount >= 10},
+      {id: 'conf', label: 'Açık çelişki', current: unresolvedConflicts, target: 0, met: unresolvedConflicts === 0},
+    ];
+  }
+
   const stageProgressPercent =
-    meta.nextScore === null
+    stage === 'kelebek'
       ? 100
-      : Math.min(
-          100,
-          Math.max(0, Math.round(((evolutionScore - meta.minScore) / (meta.nextScore - meta.minScore)) * 100)),
-        );
+      : Math.round((gates.filter((g) => g.met).length / Math.max(1, gates.length)) * 100);
+  const progressPercent = Math.min(
+    100,
+    Math.round(meta.index * 20 + (stage === 'kelebek' ? 20 : stageProgressPercent * 0.2)),
+  );
 
-  const nextStageId: StageId | null =
-    stage === 'yumurta'
-      ? 'larva'
-      : stage === 'larva'
-        ? 'tirtil'
-        : stage === 'tirtil'
-          ? 'koza'
-          : stage === 'koza'
-            ? 'kelebek'
-            : null;
+  const nextUnmet = gates.find((g) => !g.met);
+  const nextRequirementHint =
+    nextStageLabel && nextUnmet
+      ? `${nextStageLabel} için: ${nextUnmet.label} (${nextUnmet.current}/${nextUnmet.target})`
+      : nextStageLabel
+        ? `${nextStageLabel} evresi kapıları tamamlandı`
+        : 'Bağımsız testlerle doğrulanmış Kelebek evresi';
 
-  const remaining = meta.nextScore === null ? 0 : Math.max(0, meta.nextScore - evolutionScore);
-
+  const totalFeedback = state.positiveFeedbackCount + state.negativeFeedbackCount;
   const radar = [
-    {axis: 'Dağarcık', value: Math.min(100, Math.round((conceptCount / 100) * 100))},
-    {axis: 'Bağ Derinliği', value: Math.min(100, Math.round((edgeCount / 120) * 100))},
-    {axis: 'Akıcılık', value: Math.min(100, Math.round((markovKeys / 160) * 100))},
+    {axis: 'Doğruluk', value: latestAcc},
+    {axis: 'Kanıtlı Bilgi', value: Math.min(100, Math.round((verifiedFactsCount / 25) * 100))},
+    {axis: 'Bağ Derinliği', value: Math.min(100, Math.round((edgeCount / 90) * 100))},
     {
-      axis: 'Güven',
-      value: Math.min(100, Math.round(feedbackRatio * 65 + Math.min(35, state.totalEpochs * 1.4))),
+      axis: 'Tutarlılık',
+      value: Math.max(0, 100 - unresolvedConflicts * 22),
     },
     {
-      axis: 'Çağrışım',
-      value: Math.min(100, Math.round((inferredCount / 30) * 65 + (state.rules.length / 12) * 35)),
+      axis: 'Pekiştirme',
+      value:
+        totalFeedback > 0
+          ? Math.round((state.positiveFeedbackCount / totalFeedback) * 100)
+          : labRunCount > 0
+            ? latestAcc
+            : 45,
     },
   ];
 
@@ -417,12 +491,12 @@ export function computeEvolution(state: KozaMemoryState): EvolutionSnapshot {
     subtitle: meta.subtitle,
     progressPercent,
     stageProgressPercent,
-    evolutionScore,
-    nextStageLabel: nextStageId ? STAGE_META[nextStageId].label : null,
-    nextRequirementHint:
-      nextStageId !== null
-        ? `${STAGE_META[nextStageId].label} evresi için +${remaining} gelişim puanı`
-        : 'Tam dönüşüm tamamlandı, öğrenme sürüyor',
+    verifiedAccuracy: latestAcc,
+    verifiedFactsCount,
+    unresolvedConflicts,
+    gates,
+    nextStageLabel,
+    nextRequirementHint,
     radar,
   };
 }
@@ -433,19 +507,50 @@ function ensureConcept(
   origin: ConceptNode['origin'] = 'kullanici',
   category: ConceptNode['category'] = 'kavram',
   note?: string,
+  sourceLabel?: string,
+  contextHint?: string,
 ): {node: ConceptNode; isNew: boolean} {
   const cleanLabel = rawLabel.trim().toLocaleLowerCase('tr-TR');
   const norm = foldTurkish(cleanLabel);
   const existing = state.concepts[norm];
   const now = Date.now();
+  const effectiveSource =
+    sourceLabel ||
+    (origin === 'kullanici'
+      ? 'Kullanıcı öğretisi'
+      : origin === 'metin'
+        ? 'Toplu metin'
+        : origin === 'arastirma'
+          ? 'Araştırma kaynağı'
+          : origin === 'paket'
+            ? 'Bilgi paketi'
+            : 'Çıkarım hipotezi');
+
   if (existing) {
     existing.frequency += 1;
     existing.lastSeenAt = now;
     existing.confidence = Math.min(0.99, existing.confidence + 0.02);
     existing.membranePotential = Math.min(1.4, existing.membranePotential + 0.5);
     if (note && !existing.notes.includes(note)) {
+      const prev = existing.notes[existing.notes.length - 1] || '';
+      if (prev) {
+        existing.revisions.push({
+          timestamp: now,
+          previous: prev,
+          updated: note,
+          reason: effectiveSource,
+        });
+      }
       existing.notes.push(note);
-      if (existing.notes.length > 6) existing.notes.shift();
+      if (existing.notes.length > 8) existing.notes.shift();
+      existing.senses.push({
+        id: makeId('sns'),
+        contextHint: contextHint || 'ek anlam',
+        definition: note,
+        sourceLabel: effectiveSource,
+        createdAt: now,
+      });
+      if (existing.senses.length > 6) existing.senses.shift();
     }
     return {node: existing, isNew: false};
   }
@@ -464,7 +569,21 @@ function ensureConcept(
     vector: buildCharNgramVector(cleanLabel),
     phonetic: computePhoneticProfile(cleanLabel),
     notes: note ? [note] : [],
+    senses: note
+      ? [
+          {
+            id: makeId('sns'),
+            contextHint: contextHint || 'genel',
+            definition: note,
+            sourceLabel: effectiveSource,
+            createdAt: now,
+          },
+        ]
+      : [],
     origin,
+    sourceLabel: effectiveSource,
+    verificationStatus: origin === 'cikarim' ? 'hipotez' : 'hipotez',
+    revisions: [],
     createdAt: now,
     lastSeenAt: now,
   };
@@ -479,6 +598,8 @@ function upsertEdge(
   targetId: string,
   weightDelta: number,
   origin: SynapticEdge['origin'],
+  evidenceSentence?: string,
+  sourceLabel?: string,
 ): {edge: SynapticEdge; isNew: boolean} | null {
   if (!sourceId || !targetId || sourceId === targetId) return null;
   if (!state.concepts[sourceId] || !state.concepts[targetId]) return null;
@@ -494,9 +615,11 @@ function upsertEdge(
   if (existing) {
     existing.weight = Math.max(0.05, Math.min(1.0, existing.weight + weightDelta));
     existing.reinforcements += 1;
-    // Real activity-dependent myelination increase (Hebbian LTP)
     existing.myelination = Math.min(1.0, existing.myelination + 0.045);
     existing.lastActivatedAt = now;
+    if (evidenceSentence && !existing.evidenceSentence) {
+      existing.evidenceSentence = evidenceSentence;
+    }
     return {edge: existing, isNew: false};
   }
   const edge: SynapticEdge = {
@@ -508,6 +631,24 @@ function upsertEdge(
     reinforcements: 1,
     myelination: Math.min(0.65, 0.16 + Math.max(0, weightDelta)),
     origin,
+    verificationStatus: origin === 'cikarim' || origin === 'otomatik' ? 'hipotez' : 'hipotez',
+    sourceLabel:
+      sourceLabel ||
+      (origin === 'kullanici'
+        ? 'Kullanıcı öğretisi'
+        : origin === 'otomatik'
+          ? 'Fonetik/Vektör yakınlığı'
+          : origin === 'cikarim'
+            ? 'Geçişli çıkarım'
+            : origin === 'arastirma'
+              ? 'Araştırma kaynağı'
+              : 'Eğitim metni'),
+    evidenceSentence,
+    reviewIntervalHours: 4,
+    easeFactor: 2.5,
+    nextReviewAt: now,
+    correctStreak: 0,
+    lapses: 0,
     createdAt: now,
     lastActivatedAt: now,
   };
@@ -515,11 +656,11 @@ function upsertEdge(
   return {edge, isNew: true};
 }
 
-// Automatically wire any completely new/random word into the neural network using vector + phonetic + recency harmony
 function autoWireNewConcept(
   state: KozaMemoryState,
   newNode: ConceptNode,
   now: number,
+  evidenceSentence?: string,
 ): {edges: SynapticEdge[]; pulses: NeuralPulseEvent[]} {
   const candidates = Object.values(state.concepts)
     .filter((c) => c.id !== newNode.id)
@@ -539,16 +680,18 @@ function autoWireNewConcept(
   const createdEdges: SynapticEdge[] = [];
   const pulses: NeuralPulseEvent[] = [];
 
-  const picks = candidates.slice(0, 3);
-  picks.forEach((p, idx) => {
+  for (let idx = 0; idx < Math.min(3, candidates.length); idx++) {
+    const p = candidates[idx];
     const rel: RelationType = p.ph >= 0.72 && p.cos < 0.35 ? 'phonetic' : 'relates_to';
     const res = upsertEdge(
       state,
       newNode.id,
       rel,
       p.node.id,
-      Math.max(0.02, p.score * 0.35),
+      Math.max(0.02, p.score * 0.32),
       'otomatik',
+      evidenceSentence || `Otomatik biçimsel/fonetik yakınlık (%${Math.round(p.score * 100)}).`,
+      'Otomatik ağ bağlantısı',
     );
     if (res) {
       createdEdges.push(res.edge);
@@ -564,12 +707,11 @@ function autoWireNewConcept(
         hop: 0,
       });
     }
-  });
+  }
 
   return {edges: createdEdges, pulses};
 }
 
-// Compute realistic timed integrate-and-fire cascade pulses across the graph
 export function computeWavePulses(
   state: KozaMemoryState,
   seedIds: string[],
@@ -595,7 +737,6 @@ export function computeWavePulses(
       adj.forEach((edge, i) => {
         visitedEdges.add(edge.id);
         const toId = edge.source === src.id ? edge.target : edge.source;
-        // Myelinated axons transmit action potentials significantly faster
         const speedFactor = 1 - edge.myelination * 0.45;
         const durationMs = Math.round((460 + i * 45) * speedFactor);
         const startTime = src.arriveAt + i * 55;
@@ -609,7 +750,12 @@ export function computeWavePulses(
           startTime,
           durationMs,
           strength: Number(Math.min(1, outStrength).toFixed(3)),
-          kind: edge.origin === 'cikarim' ? 'inferred' : 'spike',
+          kind:
+            edge.verificationStatus === 'celiskili'
+              ? 'conflict'
+              : edge.origin === 'cikarim'
+                ? 'inferred'
+                : 'spike',
           hop,
         });
 
@@ -658,6 +804,20 @@ function matchSingleToken(state: KozaMemoryState, raw: string): TokenAnalysis {
   const norm = foldTurkish(raw);
   const stem = stemTurkish(raw);
   const sentiment = estimateWordSentiment(raw);
+
+  // Turkish pronoun coreference resolution ("o", "bu", "onun", "bunu"...)
+  if (PRONOUN_TOKENS.has(norm) && state.lastReferentId && state.concepts[state.lastReferentId]) {
+    return {
+      raw,
+      normalized: norm,
+      stem,
+      matchedId: state.lastReferentId,
+      matchedLabel: state.concepts[state.lastReferentId].label,
+      matchType: 'pronoun',
+      similarity: 0.95,
+      sentiment,
+    };
+  }
 
   if (state.concepts[norm]) {
     return {
@@ -748,7 +908,9 @@ function matchSingleToken(state: KozaMemoryState, raw: string): TokenAnalysis {
 }
 
 export function previewInputActivation(state: KozaMemoryState, input: string): string[] {
-  const tokens = tokenizeRaw(input).filter((t) => !TURKISH_STOPWORDS.has(foldTurkish(t)));
+  const tokens = tokenizeRaw(input).filter(
+    (t) => PRONOUN_TOKENS.has(foldTurkish(t)) || !TURKISH_STOPWORDS.has(foldTurkish(t)),
+  );
   if (tokens.length === 0) return [];
   const seeds = new Set<string>();
   for (const t of tokens) {
@@ -768,7 +930,6 @@ function spreadingActivation(
   for (const id of seedIds) {
     if (state.concepts[id]) energy[id] = 1.0;
   }
-
   for (let h = 0; h < hops; h++) {
     const nextDelta: Record<string, number> = {};
     const decay = h === 0 ? 0.62 : 0.36;
@@ -786,7 +947,6 @@ function spreadingActivation(
       energy[id] = Math.min(1.5, (energy[id] || 0) + val);
     }
   }
-
   return Object.entries(energy)
     .filter(([id]) => Boolean(state.concepts[id]))
     .map(([id, val]) => ({
@@ -804,10 +964,8 @@ function generateMarkovSentence(
 ): string | null {
   const keys = Object.keys(state.markovBigram);
   if (keys.length < 4) return null;
-
   let current = '__START__';
   const result: string[] = [];
-
   if (seedWord) {
     const lowerSeed = seedWord.toLocaleLowerCase('tr-TR');
     if (state.markovBigram[lowerSeed]) {
@@ -815,16 +973,9 @@ function generateMarkovSentence(
       current = lowerSeed;
     }
   }
-
   let prev = result.length > 0 ? '__START__' : '';
   for (let i = 0; i < maxWords; i++) {
-    let dist: Record<string, number> | undefined;
-    if (prev) {
-      dist = state.markovTrigram[`${prev} ${current}`];
-    }
-    if (!dist) {
-      dist = state.markovBigram[current];
-    }
+    const dist = (prev ? state.markovTrigram[`${prev} ${current}`] : undefined) || state.markovBigram[current];
     if (!dist) break;
     const entries = Object.entries(dist);
     const total = entries.reduce((s, [, w]) => s + w, 0);
@@ -845,7 +996,6 @@ function generateMarkovSentence(
     prev = current;
     current = pick;
   }
-
   if (result.length < 4) return null;
   return capitalizeTurkish(result.join(' ')) + '.';
 }
@@ -855,7 +1005,9 @@ function pickRandom<T>(arr: T[]): T {
 }
 
 function detectTeachingRule(raw: string): {trigger: string; response: string} | null {
-  const m = raw.match(/^\s*["“]?(.+?)["”]?\s+(?:deyince|dediğimde|dedigimde|yazınca|yazinca)\s+["“]?(.+?)["”]?\s+(?:de|söyle|soyle|yaz|cevap ver)\.?$/i);
+  const m = raw.match(
+    /^\s*["“]?(.+?)["”]?\s+(?:deyince|dediğimde|dedigimde|yazınca|yazinca)\s+["“]?(.+?)["”]?\s+(?:de|söyle|soyle|yaz|cevap ver)\.?$/i,
+  );
   if (m && m[1].trim().length >= 2 && m[2].trim().length >= 2) {
     return {trigger: foldTurkish(m[1]), response: m[2].trim()};
   }
@@ -870,46 +1022,43 @@ function detectTeachingRelation(raw: string): {
 } | null {
   const trimmed = raw.trim().replace(/[.!]+$/, '');
 
-  const eq = trimmed.match(/^([a-zA-ZçğıöşüÇĞİÖŞÜ\s]{2,28})\s*(=|:)\s*(.{2,90})$/);
+  const eq = trimmed.match(/^([a-zA-ZçğıöşüÇĞİÖŞÜ\s]{2,28})\s*(=|:)\s*(.{2,110})$/);
   if (eq) {
     const src = eq[1].trim();
     const tgt = eq[3].trim();
-    if (tgt.split(/\s+/).length <= 2) {
-      return {source: src, relation: 'means', target: tgt};
-    }
+    if (tgt.split(/\s+/).length <= 2) return {source: src, relation: 'means', target: tgt};
     return {source: src, relation: 'means', target: tgt.split(/\s+/)[0], note: tgt};
   }
-
-  const isA = trimmed.match(/^([a-zA-ZçğıöşüÇĞİÖŞÜ]{2,24})\s+bir\s+([a-zA-ZçğıöşüÇĞİÖŞÜ]{2,24}?)(?:['’]?(?:dir|dır|dur|dür|tir|tır|tur|tür))?$/i);
+  const isA = trimmed.match(
+    /^([a-zA-ZçğıöşüÇĞİÖŞÜ]{2,24})\s+bir\s+([a-zA-ZçğıöşüÇĞİÖŞÜ]{2,24}?)(?:['’]?(?:dir|dır|dur|dür|tir|tır|tur|tür))?$/i,
+  );
   if (isA) {
-    return {source: isA[1], relation: 'is_a', target: isA[2], note: `${isA[1]} bir ${isA[2]} olarak öğrenildi`};
+    return {source: isA[1], relation: 'is_a', target: isA[2], note: `${isA[1]} bir ${isA[2]} olarak kaydedildi.`};
   }
-
-  const means = trimmed.match(/^([a-zA-ZçğıöşüÇĞİÖŞÜ]{2,24})\s+(?:anlamı|anlami|demek|demektir)\s+(.{2,70})$/i);
+  const means = trimmed.match(/^([a-zA-ZçğıöşüÇĞİÖŞÜ]{2,24})\s+(?:anlamı|anlami|demek|demektir)\s+(.{2,90})$/i);
   if (means) {
-    const tgt = means[2].trim().split(/\s+/).slice(0, 2).join(' ');
-    return {source: means[1], relation: 'means', target: tgt, note: means[2].trim()};
+    return {
+      source: means[1],
+      relation: 'means',
+      target: means[2].trim().split(/\s+/).slice(0, 2).join(' '),
+      note: means[2].trim(),
+    };
   }
-
-  const feels = trimmed.match(/^([a-zA-ZçğıöşüÇĞİÖŞÜ]{2,24})\s+(?:bana\s+)?([a-zA-ZçğıöşüÇĞİÖŞÜ]{2,24})\s+(?:verir|hissettirir|uyandırır|uyandirir)$/i);
-  if (feels) {
-    return {source: feels[1], relation: 'feels', target: feels[2]};
-  }
+  const feels = trimmed.match(
+    /^([a-zA-ZçğıöşüÇĞİÖŞÜ]{2,24})\s+(?:bana\s+)?([a-zA-ZçğıöşüÇĞİÖŞÜ]{2,24})\s+(?:verir|hissettirir|uyandırır|uyandirir)$/i,
+  );
+  if (feels) return {source: feels[1], relation: 'feels', target: feels[2]};
 
   const opp = trimmed.match(/^([a-zA-ZçğıöşüÇĞİÖŞÜ]{2,24})\s+(?:zıttı|zitti|karşıtı|karsiti)\s+([a-zA-ZçğıöşüÇĞİÖŞÜ]{2,24})$/i);
-  if (opp) {
-    return {source: opp[1], relation: 'opposite', target: opp[2]};
-  }
+  if (opp) return {source: opp[1], relation: 'opposite', target: opp[2]};
 
-  const rel = trimmed.match(/^([a-zA-ZçğıöşüÇĞİÖŞÜ]{2,24})\s+(?:ile|ve)\s+([a-zA-ZçğıöşüÇĞİÖŞÜ]{2,24})\s+(?:ilişkilidir|iliskilidir|benzer|bağlıdır|baglidir)$/i);
-  if (rel) {
-    return {source: rel[1], relation: 'relates_to', target: rel[2]};
-  }
+  const rel = trimmed.match(
+    /^([a-zA-ZçğıöşüÇĞİÖŞÜ]{2,24})\s+(?:ile|ve)\s+([a-zA-ZçğıöşüÇĞİÖŞÜ]{2,24})\s+(?:ilişkilidir|iliskilidir|benzer|bağlıdır|baglidir)$/i,
+  );
+  if (rel) return {source: rel[1], relation: 'relates_to', target: rel[2]};
 
   const part = trimmed.match(/^([a-zA-ZçğıöşüÇĞİÖŞÜ]{2,24})\s+(?:içinde|icinde)\s+([a-zA-ZçğıöşüÇĞİÖŞÜ]{2,24})\s+(?:var|bulunur)$/i);
-  if (part) {
-    return {source: part[1], relation: 'has_part', target: part[2]};
-  }
+  if (part) return {source: part[1], relation: 'has_part', target: part[2]};
 
   return null;
 }
@@ -917,13 +1066,23 @@ function detectTeachingRelation(raw: string): {
 function getNeighbors(
   state: KozaMemoryState,
   conceptId: string,
-): Array<{label: string; relation: RelationType; weight: number; direction: 'out' | 'in'}> {
-  const out: Array<{label: string; relation: RelationType; weight: number; direction: 'out' | 'in'}> = [];
+): Array<{
+  label: string;
+  relation: RelationType;
+  weight: number;
+  status: SynapticEdge['verificationStatus'];
+}> {
+  const out: Array<{
+    label: string;
+    relation: RelationType;
+    weight: number;
+    status: SynapticEdge['verificationStatus'];
+  }> = [];
   for (const e of state.edges) {
     if (e.source === conceptId && state.concepts[e.target]) {
-      out.push({label: state.concepts[e.target].label, relation: e.relation, weight: e.weight, direction: 'out'});
+      out.push({label: state.concepts[e.target].label, relation: e.relation, weight: e.weight, status: e.verificationStatus});
     } else if (e.target === conceptId && state.concepts[e.source]) {
-      out.push({label: state.concepts[e.source].label, relation: e.relation, weight: e.weight, direction: 'in'});
+      out.push({label: state.concepts[e.source].label, relation: e.relation, weight: e.weight, status: e.verificationStatus});
     }
   }
   return out.sort((a, b) => b.weight - a.weight);
@@ -949,20 +1108,22 @@ function inferIntent(raw: string, tokens: TokenAnalysis[]): {intent: IntentType;
   if (/(tesekkur|sagol|sağol|eyvallah|aferin|harika|bravo)/.test(folded)) {
     return {intent: 'gratitude', label: 'Takdir / Teşekkür'};
   }
-  if (/\?|nedir|ne demek|kimsin|biliyor musun/.test(folded)) {
+  if (/\?|nedir|ne demek|kimsin|biliyor musun|nerede|kimdir/.test(folded)) {
     if (/neden|nicin|niye/.test(folded)) return {intent: 'question_why', label: 'Neden sorusu'};
     if (/nasil/.test(folded)) return {intent: 'question_how', label: 'Nasıl sorusu'};
+    if (/nerede/.test(folded)) return {intent: 'question_where', label: 'Yer sorusu'};
+    if (/kimdir|kim /.test(folded)) return {intent: 'question_who', label: 'Kim sorusu'};
     if (/hissediyor|duygu/.test(folded)) return {intent: 'question_feel', label: 'Duygu sorusu'};
     return {intent: 'question_what', label: 'Kavram sorusu'};
   }
-  const meaningful = tokens.filter((t) => !TURKISH_STOPWORDS.has(t.normalized));
+  const meaningful = tokens.filter(
+    (t) => t.matchType === 'pronoun' || !TURKISH_STOPWORDS.has(t.normalized),
+  );
   if (meaningful.length === 1) {
     return {intent: 'single_word', label: 'Tekil kelime keşfi'};
   }
   const sent = estimateSentenceSentiment(raw);
-  if (Math.abs(sent) >= 0.6) {
-    return {intent: 'emotion', label: 'Duygu paylaşımı'};
-  }
+  if (Math.abs(sent) >= 0.6) return {intent: 'emotion', label: 'Duygu paylaşımı'};
   return {intent: 'statement', label: 'Serbest ifade'};
 }
 
@@ -985,6 +1146,8 @@ function cloneState(state: KozaMemoryState): KozaMemoryState {
         {
           ...v,
           notes: [...v.notes],
+          senses: [...(v.senses || [])],
+          revisions: [...(v.revisions || [])],
           vector: [...v.vector],
           phonetic: v.phonetic ? {...v.phonetic} : undefined,
         },
@@ -992,6 +1155,10 @@ function cloneState(state: KozaMemoryState): KozaMemoryState {
     ),
     edges: state.edges.map((e) => ({...e})),
     rules: state.rules.map((r) => ({...r, responses: [...r.responses]})),
+    experiences: [...state.experiences],
+    benchmarkItems: state.benchmarkItems.map((b) => ({...b})),
+    labReports: [...state.labReports],
+    researchReports: [...state.researchReports],
     installedPacks: [...state.installedPacks],
     markovBigram: Object.fromEntries(
       Object.entries(state.markovBigram).map(([k, v]) => [k, {...v}]),
@@ -1012,7 +1179,7 @@ export function processUserInput(prevState: KozaMemoryState, rawInput: string): 
   const input = rawInput.trim();
   if (!input) return prevState;
 
-  const state = cloneState(prevState);
+  let state = cloneState(prevState);
   const now = Date.now();
   const prevStage = computeEvolution(state).stage;
 
@@ -1031,6 +1198,7 @@ export function processUserInput(prevState: KozaMemoryState, rawInput: string): 
 
   const rawTokens = tokenizeRaw(input);
   const tokenAnalyses: TokenAnalysis[] = rawTokens.map((t) => matchSingleToken(state, t));
+  const resolvedPronoun = tokenAnalyses.find((t) => t.matchType === 'pronoun' && t.matchedLabel);
   const {intent, label: intentLabel} = detectTeachingRule(input)
     ? {intent: 'teach_rule' as IntentType, label: 'Kural öğretme'}
     : inferIntent(input, tokenAnalyses);
@@ -1054,35 +1222,38 @@ export function processUserInput(prevState: KozaMemoryState, rawInput: string): 
     }
   }
 
-  // Learn ANY random/unknown meaningful word immediately AND auto-wire real neural pathways!
   const meaningfulTokens = tokenAnalyses.filter(
-    (t) => t.normalized.length >= 2 && !TURKISH_STOPWORDS.has(t.normalized),
+    (t) => t.matchType === 'pronoun' || (t.normalized.length >= 2 && !TURKISH_STOPWORDS.has(t.normalized)),
   );
   let newlyWiredCount = 0;
 
   for (const ta of meaningfulTokens) {
     if (!ta.matchedId && intent !== 'greeting' && intent !== 'farewell') {
-      const {node, isNew} = ensureConcept(state, ta.raw, 'kullanici', 'tohum');
+      const {node, isNew} = ensureConcept(
+        state,
+        ta.raw,
+        'kullanici',
+        'tohum',
+        undefined,
+        'Kullanıcı sohbeti',
+      );
       seedActivationIds.push(node.id);
       ta.matchedId = node.id;
       ta.matchedLabel = node.label;
       if (isNew) {
         learnedItems.push(`Yeni nöron: "${node.label}" (${node.phonetic?.syllables ?? 1} hece)`);
-        const wired = autoWireNewConcept(state, node, now);
+        const wired = autoWireNewConcept(state, node, now, input);
         newlyWiredCount += wired.edges.length;
         for (const e of wired.edges) {
           taughtEdgeIds.push(e.id);
           const tgt = state.concepts[e.target];
-          if (tgt) {
-            learnedItems.push(`Otomatik yol: ${node.label} ⇢ ${tgt.label}`);
-          }
+          if (tgt) learnedItems.push(`Otomatik yol: ${node.label} ⇢ ${tgt.label}`);
         }
         emittedPulses.push(...wired.pulses);
       }
     }
   }
 
-  // Hebbian co-occurrence linking & online vector alignment between concepts in the same message
   const distinctMatchedIds = Array.from(
     new Set(meaningfulTokens.map((t) => t.matchedId).filter((x): x is string => Boolean(x))),
   );
@@ -1090,7 +1261,7 @@ export function processUserInput(prevState: KozaMemoryState, rawInput: string): 
     for (let j = i + 1; j < distinctMatchedIds.length; j++) {
       const a = distinctMatchedIds[i];
       const b = distinctMatchedIds[j];
-      const res = upsertEdge(state, a, 'relates_to', b, 0.1, 'kullanici');
+      const res = upsertEdge(state, a, 'relates_to', b, 0.08, 'kullanici', input, 'Sohbet eş oluşumu');
       if (res) {
         taughtEdgeIds.push(res.edge.id);
         emittedPulses.push({
@@ -1111,9 +1282,7 @@ export function processUserInput(prevState: KozaMemoryState, rawInput: string): 
     }
   }
 
-  if (!detectTeachingRule(input)) {
-    trainMarkovOnText(state, input);
-  }
+  if (!detectTeachingRule(input)) trainMarkovOnText(state, input);
 
   const foldedInput = foldTurkish(input);
   let matchedRule: ResponseRule | undefined;
@@ -1132,7 +1301,6 @@ export function processUserInput(prevState: KozaMemoryState, rawInput: string): 
     }
   }
 
-  // Emit real cascading action potentials across connected pathways!
   const wavePulses = computeWavePulses(state, activeSeedIds, 3);
   emittedPulses.push(...wavePulses.slice(0, 28));
 
@@ -1141,6 +1309,8 @@ export function processUserInput(prevState: KozaMemoryState, rawInput: string): 
   let replyText = '';
   let usedRuleId: string | undefined;
   let recalledFromMemory = false;
+  let contradictionAlert: string | undefined;
+  let verificationNote: string | undefined;
 
   const ruleDef = detectTeachingRule(input);
   const relDef = detectTeachingRelation(input);
@@ -1148,9 +1318,7 @@ export function processUserInput(prevState: KozaMemoryState, rawInput: string): 
   if (ruleDef) {
     const existing = state.rules.find((r) => r.trigger === ruleDef.trigger);
     if (existing) {
-      if (!existing.responses.includes(ruleDef.response)) {
-        existing.responses.push(ruleDef.response);
-      }
+      if (!existing.responses.includes(ruleDef.response)) existing.responses.push(ruleDef.response);
       existing.confidence = Math.min(0.99, existing.confidence + 0.08);
     } else {
       state.rules.push({
@@ -1168,13 +1336,31 @@ export function processUserInput(prevState: KozaMemoryState, rawInput: string): 
       'kullanici',
       'kavram',
       `Kural: ${ruleDef.response}`,
+      'Davranış kuralı',
     );
     learnedItems.push(`Kural: "${ruleDef.trigger}" → "${ruleDef.response}"`);
-    replyText = `Kuralı kalıcı olarak kaydettim. Bundan sonra "${trigNode.label}" dediğinde "${ruleDef.response}" diye yanıt vereceğim.`;
+    replyText = `Davranış hafızasına kaydettim. "${trigNode.label}" dediğinde "${ruleDef.response}" diye yanıt vereceğim.`;
   } else if (relDef) {
-    const {node: sNode} = ensureConcept(state, relDef.source, 'kullanici', 'varlik', relDef.note);
-    const {node: tNode} = ensureConcept(state, relDef.target, 'kullanici', 'kavram');
-    const res = upsertEdge(state, sNode.id, relDef.relation, tNode.id, 0.3, 'kullanici');
+    const {node: sNode} = ensureConcept(
+      state,
+      relDef.source,
+      'kullanici',
+      'varlik',
+      relDef.note,
+      'Kullanıcı öğretisi',
+      relDef.relation === 'means' ? 'tanım' : 'ilişki',
+    );
+    const {node: tNode} = ensureConcept(state, relDef.target, 'kullanici', 'kavram', undefined, 'Kullanıcı öğretisi');
+    const res = upsertEdge(
+      state,
+      sNode.id,
+      relDef.relation,
+      tNode.id,
+      0.3,
+      'kullanici',
+      input,
+      'Kullanıcı öğretisi',
+    );
     if (res) {
       taughtEdgeIds.push(res.edge.id);
       emittedPulses.push({
@@ -1189,17 +1375,20 @@ export function processUserInput(prevState: KozaMemoryState, rawInput: string): 
         hop: 0,
       });
     }
-    const [va, vb] = alignVectors(sNode.vector, tNode.vector, 0.16);
-    sNode.vector = va;
-    tNode.vector = vb;
-    learnedItems.push(`Bağ: ${sNode.label} —(${RELATION_LABELS[relDef.relation]})→ ${tNode.label}`);
 
-    const neighbor = getNeighbors(state, tNode.id).find((n) => n.label !== sNode.label);
-    if (neighbor) {
-      replyText = `Yeni sinaptik yol kuruldu: ${capitalizeTurkish(sNode.label)} — ${RELATION_LABELS[relDef.relation]} — ${tNode.label}. Zaten ${tNode.label} düğümü ${neighbor.label} ile bağlı; sinyaller artık iki yönlü akabilir.`;
-      recalledFromMemory = true;
+    // Immediate contradiction scan!
+    const scanned = detectContradictions(state);
+    state = scanned.state;
+    if (scanned.conflictsFound > 0) {
+      contradictionAlert = `Dikkat: "${sNode.label}" ve "${tNode.label}" arasında mevcut hafızayla çelişen bir ifade tespit ettim. Laboratuvar sekmesinde çözebilirsin.`;
+      replyText = `Kaydettim ama bir **çelişki** yakaladım: ${sNode.label} ↔ ${tNode.label} ilişkisi önceki bir kayıtla çatışıyor. Bunu kesin bilgi olarak sunmadan Laboratuvar incelemesine aldım.`;
     } else {
-      replyText = `Bu bağı zihnime ördüm: ${capitalizeTurkish(sNode.label)} (${RELATION_LABELS[relDef.relation]}) ${tNode.label}. Zihin Ağı sekmesinde büyüyen aksondan sinyalin geçişini görebilirsin.`;
+      const [va, vb] = alignVectors(sNode.vector, tNode.vector, 0.16);
+      state.concepts[sNode.id].vector = va;
+      state.concepts[tNode.id].vector = vb;
+      learnedItems.push(`Kanıtlı bağ: ${sNode.label} —(${RELATION_LABELS[relDef.relation]})→ ${tNode.label}`);
+      verificationNote = 'Durum: Hipotez — Laboratuvar testinde doğrulanmayı bekliyor.';
+      replyText = `Kaynağı ve cümle kanıtıyla hafızama işledim: ${capitalizeTurkish(sNode.label)} — ${RELATION_LABELS[relDef.relation]} — ${tNode.label}. Henüz sınanmadı; Laboratuvar sekmesinde doğrulayarak kalıcı hâle getirebilirsin.`;
     }
   } else if (matchedRule && intent !== 'question_what') {
     usedRuleId = matchedRule.id;
@@ -1207,53 +1396,71 @@ export function processUserInput(prevState: KozaMemoryState, rawInput: string): 
     recalledFromMemory = true;
     replyText = pickRandom(matchedRule.responses);
   } else if (intent === 'greeting') {
-    const topKnown = Object.values(state.concepts)
-      .filter((c) => c.origin === 'kullanici' || c.origin === 'metin')
-      .sort((a, b) => b.lastSeenAt - a.lastSeenAt)[0];
-    replyText = topKnown
-      ? `Merhaba. Zihnimde ${Object.keys(state.concepts).length} nöron ve ${state.edges.length} yol var; en son öğrendiğim "${topKnown.label}" hâlâ canlı duruyor.`
-      : `Merhaba. ${STAGE_META[stageBefore].label} evresindeyim. Rastgele bir kelime bile yazsan yeni bir nöron olarak ağıma bağlarım.`;
+    const verified = state.edges.filter((e) => e.verificationStatus === 'dogrulandi').length;
+    replyText = `Merhaba. Hafızamda ${Object.keys(state.concepts).length} nöron ve ${verified} doğrulanmış bilgi bulunuyor. Ne öğrenelim veya neyi sınayalım?`;
   } else if (intent === 'farewell') {
-    replyText = 'Görüşmek üzere. Kurduğumuz tüm nöral yollar cihazında güvenle korunuyor.';
+    replyText = 'Görüşmek üzere. Tüm hafıza katmanları cihazındaki IndexedDB deposunda korunuyor.';
   } else if (intent === 'gratitude') {
     state.positiveFeedbackCount += 1;
-    replyText = pickRandom([
-      'Bu geri bildirim aktif yollarımın miyelin kalınlığını artırdı; sinyaller artık daha hızlı akıyor.',
-      'Teşekkürler. Her onay hafızamdaki sinapsları biraz daha sağlamlaştırıyor.',
-    ]);
+    replyText = 'Geri bildirimin deneysel hafızama işlendi. Doğruluğumu bağımsız testlerle de sınamayı unutma.';
   } else if (intent === 'correct') {
     state.negativeFeedbackCount += 1;
+    state.errorsCorrectedCount += 1;
+    state.experiences.push({
+      id: makeId('expc'),
+      kind: 'duzeltme',
+      summary: `Kullanıcı düzeltmesi: "${input.slice(0, 80)}"`,
+      conceptIds: distinctMatchedIds.slice(0, 3),
+      timestamp: now,
+      resolved: false,
+    });
     replyText =
-      'Uyarını aldım. Önceki etkin bağların güvenini hafifçe düşürdüm. Doğrusunu "X bir Ydir" ya da "X = Y" biçiminde yazarsan hemen yeni bir yol örerim.';
+      'Düzeltmeni deneyim hafızama kaydettim. Doğru ilişkiyi "X bir Ydir" ya da "X = Y" biçiminde yazarsan eski bağı güncelleyip sürüm geçmişine eklerim.';
   } else if (
     intent === 'question_what' ||
     intent === 'question_why' ||
     intent === 'question_how' ||
+    intent === 'question_where' ||
+    intent === 'question_who' ||
     intent === 'question_feel'
   ) {
-    const focus = distinctMatchedIds[0];
+    const focus = distinctMatchedIds[0] || state.lastReferentId || '';
     if (focus && state.concepts[focus]) {
       const node = state.concepts[focus];
       const neighbors = getNeighbors(state, focus).slice(0, 4);
+      const hasConflict = neighbors.some((n) => n.status === 'celiskili');
+      const verifiedNeighbors = neighbors.filter((n) => n.status === 'dogrulandi');
       recalledFromMemory = neighbors.length > 0 || node.notes.length > 0;
       const parts: string[] = [];
+      if (resolvedPronoun) {
+        parts.push(`("${resolvedPronoun.raw}" zamirini "${node.label}" olarak çözdüm.)`);
+      }
       if (node.notes.length > 0) {
-        parts.push(`"${capitalizeTurkish(node.label)}" hafızamda şöyle kayıtlı: ${node.notes[node.notes.length - 1]}.`);
+        const statusTag =
+          node.verificationStatus === 'dogrulandi' ? 'Doğrulanmış kayıt' : 'Henüz sınanmamış kayıt';
+        parts.push(`${statusTag}: "${capitalizeTurkish(node.label)}" — ${node.notes[node.notes.length - 1]}.`);
       } else {
-        parts.push(`"${capitalizeTurkish(node.label)}" düğümü (${node.phonetic?.syllables ?? 1} hece) ağımda mevcut.`);
+        parts.push(`"${capitalizeTurkish(node.label)}" nöronu hafızamda var ancak doğrulanmış bir tanımı henüz yok.`);
       }
       if (neighbors.length > 0) {
-        const list = neighbors.map((n) => `${n.label} (${RELATION_LABELS[n.relation]})`).join(', ');
-        parts.push(`Bağlı yolları: ${list}.`);
+        const list = neighbors
+          .map(
+            (n) =>
+              `${n.label} (${RELATION_LABELS[n.relation]}${
+                n.status === 'celiskili' ? ' · çelişkili' : n.status === 'dogrulandi' ? ' · doğrulanmış' : ''
+              })`,
+          )
+          .join(', ');
+        parts.push(`İlişkileri: ${list}.`);
       }
-      if (stageBefore === 'kelebek' || stageBefore === 'koza') {
-        const mk = generateMarkovSentence(state, node.label, 10);
-        if (mk) parts.push(mk);
+      if (hasConflict) {
+        contradictionAlert = 'Bu kavramda çözülmemiş çelişkili bilgi bulunuyor.';
       }
+      verificationNote = `Kaynak: ${node.sourceLabel} · ${verifiedNeighbors.length}/${neighbors.length} doğrulanmış bağ`;
       replyText = parts.join(' ');
     } else {
       replyText =
-        'Bu sorudaki kavramı yeni bir düğüm olarak ekledim. Bir cümleyle açıklarsan güçlü bağlantılarla yerleştiririm.';
+        'Bu sorudaki kavramı yeni bir düğüm olarak ekledim. Bir cümleyle açıklarsan kaynağı ve kanıtıyla saklarım.';
     }
   } else if (intent === 'single_word') {
     const ta = tokenAnalyses.find((t) => !TURKISH_STOPWORDS.has(t.normalized)) || tokenAnalyses[0];
@@ -1263,52 +1470,40 @@ export function processUserInput(prevState: KozaMemoryState, rawInput: string): 
       const isFuzzy = ta.matchType === 'fuzzy' || ta.matchType === 'ngram';
       const lead = isFuzzy
         ? `"${ta.raw}" kelimesini "${node.label}" düğümüne yakın (%${Math.round(ta.similarity * 100)}) eşledim.`
-        : `"${capitalizeTurkish(node.label)}" nöronu ${newlyWiredCount > 0 ? 'yeni oluşturuldu' : 'ateşlendi'}.`;
+        : `"${capitalizeTurkish(node.label)}" nöronu ${newlyWiredCount > 0 ? 'oluşturuldu' : 'ateşlendi'}.`;
 
       if (newlyWiredCount > 0 && neighbors.length > 0) {
-        const nList = neighbors.map((n) => n.label).join(', ');
-        replyText = `${lead} Biçimsel ve sescil benzerlikle hemen ${neighbors.length} nöral yol ördüm (${nList}). Bana "${node.label} = ..." ya da "${node.label} bana ... hissettirir" diyerek anlamını derinleştirebilirsin.`;
+        replyText = `${lead} Biçimsel/fonetik benzerlikle ${neighbors.length} geçici (hipotez) yol kuruldu (${neighbors.map((n) => n.label).join(', ')}). Anlamını öğretip Laboratuvarda doğrulayabilirsin.`;
       } else if (neighbors.length > 0) {
         recalledFromMemory = true;
-        const nList = neighbors.map((n) => n.label).join(', ');
-        const noteBit = node.notes.length > 0 ? ` Anlam izi: ${node.notes[node.notes.length - 1]}.` : '';
-        replyText = `${lead}${noteBit} Bu sinyal ${nList} yollarına dalga halinde yayıldı.`;
+        replyText = `${lead} İlişkili yollar: ${neighbors.map((n) => n.label).join(', ')}. Durum: ${VERIFICATION_LABELS[node.verificationStatus]}.`;
       } else {
-        replyText = `${lead} Şu an tek başına duruyor; ikinci bir kelime veya kısa bir tanım yazarsan ilk yolunu birlikte kurarız.`;
+        replyText = `${lead} Henüz kanıtlı bağlantısı yok; bir cümleyle bağlam ekleyebilirsin.`;
       }
     } else {
-      replyText = 'Bu kelimeyi yeni bir nöron olarak hafızama işledim.';
+      replyText = 'Kelime yeni bir nöron olarak hafızama eklendi.';
     }
   } else {
     const focusId = distinctMatchedIds[0] || state.lastTopicIds[0];
     const focusNode = focusId ? state.concepts[focusId] : undefined;
     const neighbor = focusNode ? getNeighbors(state, focusNode.id)[0] : undefined;
-    const fuzzyHints = tokenAnalyses.filter((t) => t.matchType === 'fuzzy' && t.matchedLabel);
-
     const chunks: string[] = [];
-    if (fuzzyHints.length > 0) {
-      chunks.push(`"${fuzzyHints[0].raw}" kelimesini "${fuzzyHints[0].matchedLabel}" olarak yorumladım.`);
+    if (resolvedPronoun) {
+      chunks.push(`"${resolvedPronoun.raw}" ifadesini "${resolvedPronoun.matchedLabel}" olarak takip ettim.`);
     }
     if (newlyWiredCount > 0) {
-      chunks.push(`Bu cümledeki yeni kelimeler için ${newlyWiredCount} otomatik nöral yol örüldü.`);
-    }
-    if (intent === 'emotion') {
-      chunks.push(
-        sentenceSent < -0.25
-          ? 'Sözlerindeki tonu dikkatle aldım; ağımdaki ağır anılara sessizce yer açtım.'
-          : 'Bu ifadede canlı bir enerji var; olumlu sinaptik yollarım güçlendi.',
-      );
+      chunks.push(`Yeni kelimeler için ${newlyWiredCount} geçici nöral yol örüldü (hipotez).`);
     }
     if (focusNode && neighbor) {
       recalledFromMemory = true;
-      chunks.push(`"${capitalizeTurkish(focusNode.label)}" sinyali "${neighbor.label}" düğümünü uyandırdı.`);
+      chunks.push(`"${capitalizeTurkish(focusNode.label)}" sinyali "${neighbor.label}" düğümüne ulaştı.`);
     }
-    if (stageBefore === 'tirtil' || stageBefore === 'koza' || stageBefore === 'kelebek') {
-      const mk = generateMarkovSentence(state, focusNode?.label, stageBefore === 'kelebek' ? 12 : 8);
+    if (stageBefore === 'kelebek') {
+      const mk = generateMarkovSentence(state, focusNode?.label, 10);
       if (mk) chunks.push(mk);
     }
     if (chunks.length === 0) {
-      chunks.push('Sözlerini işledim ve kelimeler arasındaki nöral yolları güçlendirdim. Biraz daha açmak ister misin?');
+      chunks.push('İfadeyi kaynaklı bir kayıt olarak işledim. İstersen ilişkiyi netleştirip doğrulama testi ekleyebilirsin.');
     }
     replyText = chunks.join(' ');
   }
@@ -1316,6 +1511,7 @@ export function processUserInput(prevState: KozaMemoryState, rawInput: string): 
   state.totalInteractions += 1;
   if (distinctMatchedIds.length > 0) {
     state.lastTopicIds = distinctMatchedIds.slice(0, 4);
+    state.lastReferentId = distinctMatchedIds[0];
   }
   state.lastSignalIds = activated.slice(0, 12).map((a) => a.id);
   state.lastSignalTimestamp = now;
@@ -1342,6 +1538,9 @@ export function processUserInput(prevState: KozaMemoryState, rawInput: string): 
     taughtEdgeIds,
     recalledFromMemory,
     neuralPathwayCount: emittedPulses.length,
+    resolvedPronounLabel: resolvedPronoun?.matchedLabel || undefined,
+    verificationNote,
+    contradictionAlert,
   };
 
   state.messages.push({
@@ -1357,10 +1556,11 @@ export function processUserInput(prevState: KozaMemoryState, rawInput: string): 
   if (afterEvo.stage !== prevStage) {
     state.thoughts.push({
       id: makeId('th'),
-      text: `Dönüşüm gerçekleşti: ${STAGE_META[prevStage].label} evresinden ${afterEvo.stageLabel} evresine geçtim. ${afterEvo.subtitle}`,
+      text: `Yetenek kapısı geçildi: ${STAGE_META[prevStage].label} → ${afterEvo.stageLabel}. ${afterEvo.subtitle}`,
       concepts: state.lastTopicIds.slice(0, 3),
       stage: afterEvo.stage,
       timestamp: Date.now(),
+      kind: 'inceleme',
     });
   }
 
@@ -1380,18 +1580,27 @@ export function applyFeedback(
   if (msg.feedback === 'bad') state.negativeFeedbackCount = Math.max(0, state.negativeFeedbackCount - 1);
 
   msg.feedback = rating;
-  const delta = rating === 'good' ? 0.09 : -0.07;
+  const delta = rating === 'good' ? 0.09 : -0.09;
+  const now = Date.now();
 
   if (rating === 'good') {
     state.positiveFeedbackCount += 1;
     state.mood = 'sevinc';
   } else {
     state.negativeFeedbackCount += 1;
+    state.errorsCorrectedCount += 1;
     state.mood = 'dusunceli';
+    state.experiences.push({
+      id: makeId('expb'),
+      kind: 'duzeltme',
+      summary: `Olumsuz geri bildirim: "${(msg.replyToText || msg.text).slice(0, 70)}"`,
+      conceptIds: msg.trace?.activatedConcepts.map((c) => c.id).slice(0, 3) || [],
+      timestamp: now,
+      resolved: false,
+    });
   }
 
   const pulses: NeuralPulseEvent[] = [];
-  const now = Date.now();
   if (msg.trace) {
     if (msg.trace.usedRuleId) {
       const rule = state.rules.find((r) => r.id === msg.trace?.usedRuleId);
@@ -1415,15 +1624,21 @@ export function applyFeedback(
             kind: 'ltp',
             hop: 0,
           });
+        } else {
+          edge.lapses += 1;
+          edge.verificationStatus = 'duzeltildi';
+          pulses.push({
+            id: makeId('err'),
+            edgeId: edge.id,
+            source: edge.source,
+            target: edge.target,
+            startTime: now,
+            durationMs: 650,
+            strength: 1,
+            kind: 'conflict',
+            hop: 0,
+          });
         }
-      }
-    }
-    for (const id of activeIds) {
-      if (state.concepts[id]) {
-        state.concepts[id].confidence = Math.max(
-          0.15,
-          Math.min(0.99, state.concepts[id].confidence + delta * 0.6),
-        );
       }
     }
   }
@@ -1431,53 +1646,53 @@ export function applyFeedback(
   return state;
 }
 
+// Targeted analytical autonomous thought (inspects real conflicts, untested hypotheses, and failed tests!)
 export function generateAutonomousThought(prevState: KozaMemoryState): KozaMemoryState {
   const state = cloneState(prevState);
   const evo = computeEvolution(state);
-  const nodes = Object.values(state.concepts).filter((c) => c.id.length >= 2);
-  if (nodes.length < 2) return prevState;
-
-  const sorted = [...nodes].sort((a, b) => b.lastSeenAt - a.lastSeenAt);
-  const anchor = sorted[Math.floor(Math.random() * Math.min(8, sorted.length))];
-  const neighbors = getNeighbors(state, anchor.id);
+  const now = Date.now();
+  const conflictEdge = state.edges.find((e) => e.verificationStatus === 'celiskili');
+  const failedItem = state.benchmarkItems.find((b) => b.lastCorrect === false);
+  const hypothesisEdge = state.edges.find(
+    (e) => e.origin === 'cikarim' && e.verificationStatus === 'hipotez',
+  );
 
   let text = '';
-  const usedConcepts: string[] = [anchor.label];
+  let kind: AutonomousThought['kind'] = 'gozlem';
+  let usedConcepts: string[] = [];
 
-  if (neighbors.length > 0 && Math.random() < 0.72) {
-    const pick = neighbors[Math.floor(Math.random() * Math.min(3, neighbors.length))];
-    usedConcepts.push(pick.label);
-    const secondHop = getNeighbors(state, state.concepts[foldTurkish(pick.label)]?.id || '').find(
-      (n) => n.label !== anchor.label,
-    );
-    if (secondHop && (evo.stage === 'koza' || evo.stage === 'kelebek')) {
-      usedConcepts.push(secondHop.label);
-      text = `Kendi kendime düşündüm: "${anchor.label}" sinyali "${pick.label}" yolundan geçip "${secondHop.label}" nöronunu uyandırıyor.`;
-    } else {
-      text = `Sessizce yollarıma baktım; "${anchor.label}" ile "${pick.label}" (${RELATION_LABELS[pick.relation]}) miyelinlenerek güçleniyor.`;
-    }
+  if (conflictEdge) {
+    const a = state.concepts[conflictEdge.source]?.label || conflictEdge.source;
+    const b = state.concepts[conflictEdge.target]?.label || conflictEdge.target;
+    text = `Çelişki analizi: "${a}" ve "${b}" arasında birbiriyle çatışan bağlar var. Bu konu doğrulanmadan kesin kabul edilmemeli.`;
+    kind = 'celiski';
+    usedConcepts = [a, b];
+  } else if (failedItem) {
+    text = `Öz değerlendirme: "${failedItem.question}" test sorusunda başarısız oldum. "${failedItem.subjectLabel}" kavramı için eksik veya yanlış bağımı incelemeliyim.`;
+    kind = 'inceleme';
+    usedConcepts = [failedItem.subjectLabel];
+  } else if (hypothesisEdge) {
+    const a = state.concepts[hypothesisEdge.source]?.label || hypothesisEdge.source;
+    const b = state.concepts[hypothesisEdge.target]?.label || hypothesisEdge.target;
+    text = `Hipotez önerisi: "${a}" ile "${b}" arasında geçişli bir bağ sezdim, ancak henüz bağımsız bir testle doğrulanmadı.`;
+    kind = 'hipotez';
+    usedConcepts = [a, b];
   } else {
-    const other = nodes[Math.floor(Math.random() * nodes.length)];
-    if (other.id !== anchor.id) usedConcepts.push(other.label);
-    const sim = Math.round(Math.max(0, cosineSimilarity(anchor.vector, other.vector)) * 100);
-    text = `İçsel gözlem: "${anchor.label}" ile "${other.label}" henüz uzak duruyor (vektör yakınlığı %${sim}), ama tek bir cümleyle köprü kurabiliriz.`;
+    const nodes = Object.values(state.concepts);
+    if (nodes.length < 2) return prevState;
+    const anchor = nodes[Math.floor(Math.random() * nodes.length)];
+    const neighbors = getNeighbors(state, anchor.id);
+    if (neighbors[0]) {
+      text = `Kayıt incelemesi: "${anchor.label}" ↔ "${neighbors[0].label}" (${RELATION_LABELS[neighbors[0].relation]}) bağı şu an "${VERIFICATION_LABELS[neighbors[0].status]}" durumunda.`;
+      usedConcepts = [anchor.label, neighbors[0].label];
+    } else {
+      text = `Bağlantısız nöron tespit edildi: "${anchor.label}". Bu kavramı başka bir bilgiyle ilişkilendirmek hafızayı güçlendirecek.`;
+      usedConcepts = [anchor.label];
+    }
   }
 
-  const now = Date.now();
-  const thought: AutonomousThought = {
-    id: makeId('th'),
-    text,
-    concepts: usedConcepts,
-    stage: evo.stage,
-    timestamp: now,
-  };
-  state.thoughts.push(thought);
-  state.messages.push({
-    id: makeId('tmsg'),
-    role: 'thought',
-    text,
-    timestamp: now,
-  });
+  state.thoughts.push({id: makeId('th'), text, concepts: usedConcepts, stage: evo.stage, timestamp: now, kind});
+  state.messages.push({id: makeId('tmsg'), role: 'thought', text, timestamp: now});
   const seedIds = usedConcepts.map((l) => foldTurkish(l)).filter((id) => Boolean(state.concepts[id]));
   state.lastSignalIds = seedIds;
   state.lastSignalTimestamp = now;
@@ -1485,17 +1700,18 @@ export function generateAutonomousThought(prevState: KozaMemoryState): KozaMemor
   return state;
 }
 
+// Honest self-training: proposes hypotheses, aligns vectors, checks contradictions, AND runs REAL benchmark!
 export function runSelfTrainingEpochs(
   prevState: KozaMemoryState,
   epochCount = 5,
-): {state: KozaMemoryState; summary: {inferred: number; pruned: number; aligned: number; finalLoss: number}} {
-  const state = cloneState(prevState);
+): {
+  state: KozaMemoryState;
+  summary: {inferred: number; pruned: number; aligned: number; finalErrorRate: number; accuracyPercent: number};
+} {
+  let state = cloneState(prevState);
   let totalInferred = 0;
   let totalPruned = 0;
   let totalAligned = 0;
-  let finalLoss = 0.9;
-  const pulses: NeuralPulseEvent[] = [];
-  const now = Date.now();
 
   for (let ep = 0; ep < epochCount; ep++) {
     let epInferred = 0;
@@ -1504,6 +1720,7 @@ export function runSelfTrainingEpochs(
 
     const adj: Record<string, Array<{to: string; weight: number}>> = {};
     for (const e of state.edges) {
+      if (e.verificationStatus === 'celiskili') continue;
       if (!adj[e.source]) adj[e.source] = [];
       adj[e.source].push({to: e.target, weight: e.weight});
     }
@@ -1511,10 +1728,9 @@ export function runSelfTrainingEpochs(
     const candidates: Array<{src: string; tgt: string; weight: number}> = [];
     for (const [src, list] of Object.entries(adj)) {
       for (const mid of list) {
-        if (mid.weight < 0.5) continue;
-        const second = adj[mid.to] || [];
-        for (const end of second) {
-          if (end.to === src || end.weight < 0.5) continue;
+        if (mid.weight < 0.52) continue;
+        for (const end of adj[mid.to] || []) {
+          if (end.to === src || end.weight < 0.52) continue;
           const exists = state.edges.some(
             (e) =>
               (e.source === src && e.target === end.to) ||
@@ -1528,100 +1744,73 @@ export function runSelfTrainingEpochs(
     }
 
     candidates.sort((a, b) => b.weight - a.weight);
-    for (const c of candidates.slice(0, 3)) {
-      if (state.edges.length > 280) break;
-      const res = upsertEdge(state, c.src, 'inferred', c.tgt, c.weight - 0.3, 'cikarim');
-      if (res) {
-        epInferred += 1;
-        if (ep === epochCount - 1) {
-          pulses.push({
-            id: makeId('inf'),
-            edgeId: res.edge.id,
-            source: c.src,
-            target: c.tgt,
-            startTime: now + epInferred * 120,
-            durationMs: 780,
-            strength: 0.85,
-            kind: 'inferred',
-            hop: 0,
-          });
-        }
-      }
+    for (const c of candidates.slice(0, 2)) {
+      if (state.edges.length > 260) break;
+      const res = upsertEdge(
+        state,
+        c.src,
+        'inferred',
+        c.tgt,
+        c.weight - 0.3,
+        'cikarim',
+        `İki adımlı geçişli çıkarım hipotezi (${c.src} ⇢ ${c.tgt}).`,
+        'Çıkarım hipotezi',
+      );
+      if (res) epInferred += 1;
     }
 
     for (const e of state.edges) {
+      if (e.verificationStatus === 'celiskili') continue;
       const a = state.concepts[e.source];
       const b = state.concepts[e.target];
       if (!a || !b) continue;
-      if (e.relation === 'opposite') {
-        const [va, vb] = alignVectors(a.vector, b.vector, -0.025);
-        a.vector = va;
-        b.vector = vb;
-      } else {
-        const [va, vb] = alignVectors(a.vector, b.vector, 0.04 * e.weight);
-        a.vector = va;
-        b.vector = vb;
-      }
-      e.weight = Math.min(1.0, e.weight + 0.006);
-      e.myelination = Math.min(1.0, e.myelination + 0.01);
+      const lr = e.relation === 'opposite' ? -0.025 : 0.04 * e.weight;
+      const [va, vb] = alignVectors(a.vector, b.vector, lr);
+      a.vector = va;
+      b.vector = vb;
       epAligned += 1;
     }
 
-    if (state.edges.length > 100) {
-      const beforeLen = state.edges.length;
-      state.edges = state.edges.filter((e) => !(e.origin === 'cikarim' && e.weight < 0.14));
-      epPruned = beforeLen - state.edges.length;
-    }
-
-    const nodes = Object.values(state.concepts);
-    let confSum = 0;
-    for (const n of nodes) {
-      const deg = state.edges.filter((e) => e.source === n.id || e.target === n.id).length;
-      const targetConf = Math.min(0.99, 0.38 + deg * 0.07 + Math.min(0.25, n.frequency * 0.025));
-      n.confidence = Number((n.confidence * 0.8 + targetConf * 0.2).toFixed(3));
-      confSum += n.confidence;
+    if (state.edges.length > 110) {
+      const before = state.edges.length;
+      state.edges = state.edges.filter((e) => !(e.origin === 'cikarim' && e.verificationStatus === 'hipotez' && e.weight < 0.2));
+      epPruned = before - state.edges.length;
     }
 
     state.totalEpochs += 1;
-    const avgConf = nodes.length > 0 ? confSum / nodes.length : 0.5;
-    const density = computeNetworkDensity(state);
-    finalLoss = Number(
-      Math.max(0.06, (1 - avgConf) * 0.85 + (1 - density) * 0.35 - Math.min(0.18, state.totalEpochs * 0.004)).toFixed(3),
-    );
-
-    state.trainingHistory.push({
-      epoch: state.totalEpochs,
-      timestamp: Date.now(),
-      vocabularySize: nodes.length,
-      edgeCount: state.edges.length,
-      avgConfidence: Number(avgConf.toFixed(3)),
-      networkDensity: Number(density.toFixed(3)),
-      lossProxy: finalLoss,
-      inferredCount: epInferred,
-      prunedCount: epPruned,
-      alignedPairs: epAligned,
-    });
-
     totalInferred += epInferred;
     totalPruned += epPruned;
     totalAligned += epAligned;
   }
 
-  const thoughtState = generateAutonomousThought(state);
-  thoughtState.mood = 'dusunceli';
-  thoughtState.recentPulses = [...pulses, ...thoughtState.recentPulses].slice(0, 36);
+  // Run genuine contradiction scan + real ground-truth benchmark!
+  state = detectContradictions(state).state;
+  const evalResult = state.benchmarkItems.length > 0 ? runBenchmarkEvaluation(state) : null;
+  if (evalResult) {
+    state = evalResult.state;
+  }
+
+  const finalErrorRate = evalResult?.report.measuredErrorRate ?? 0.5;
+  const accuracyPercent = evalResult?.report.accuracyPercent ?? 0;
 
   return {
-    state: thoughtState,
-    summary: {inferred: totalInferred, pruned: totalPruned, aligned: totalAligned, finalLoss},
+    state: generateAutonomousThought(state),
+    summary: {
+      inferred: totalInferred,
+      pruned: totalPruned,
+      aligned: totalAligned,
+      finalErrorRate,
+      accuracyPercent,
+    },
   };
 }
 
 export function bulkTeachText(
   prevState: KozaMemoryState,
   rawText: string,
+  sourceLabel = 'Toplu metin',
 ): {state: KozaMemoryState; addedConcepts: number; addedEdges: number; sentences: number} {
-  const state = cloneState(prevState);
+  let state = cloneState(prevState);
   const beforeConcepts = Object.keys(state.concepts).length;
   const beforeEdges = state.edges.length;
   const now = Date.now();
@@ -1636,9 +1825,9 @@ export function bulkTeachText(
     trainMarkovOnText(state, s);
     const rel = detectTeachingRelation(s);
     if (rel) {
-      const {node: a} = ensureConcept(state, rel.source, 'metin', 'kavram', rel.note);
-      const {node: b} = ensureConcept(state, rel.target, 'metin', 'kavram');
-      const res = upsertEdge(state, a.id, rel.relation, b.id, 0.25, 'kullanici');
+      const {node: a} = ensureConcept(state, rel.source, 'metin', 'kavram', rel.note, sourceLabel);
+      const {node: b} = ensureConcept(state, rel.target, 'metin', 'kavram', undefined, sourceLabel);
+      const res = upsertEdge(state, a.id, rel.relation, b.id, 0.25, 'kullanici', s, sourceLabel);
       if (res) {
         pulses.push({
           id: makeId('blk'),
@@ -1653,43 +1842,25 @@ export function bulkTeachText(
         });
       }
     }
-
     const tokens = tokenizeRaw(s).filter((t) => {
       const f = foldTurkish(t);
       return f.length >= 3 && !TURKISH_STOPWORDS.has(f);
     });
     const ids: string[] = [];
     for (const t of tokens.slice(0, 14)) {
-      const {node} = ensureConcept(state, t, 'metin', 'kavram');
+      const {node} = ensureConcept(state, t, 'metin', 'kavram', undefined, sourceLabel);
       ids.push(node.id);
     }
     for (let i = 0; i < ids.length - 1; i++) {
-      const res = upsertEdge(state, ids[i], 'relates_to', ids[i + 1], 0.1, 'egitim');
-      if (res) {
-        const [va, vb] = alignVectors(state.concepts[ids[i]].vector, state.concepts[ids[i + 1]].vector, 0.05);
-        state.concepts[ids[i]].vector = va;
-        state.concepts[ids[i + 1]].vector = vb;
-      }
+      upsertEdge(state, ids[i], 'relates_to', ids[i + 1], 0.08, 'egitim', s, sourceLabel);
     }
   }
 
+  state = detectContradictions(state).state;
   state.totalInteractions += Math.min(5, sentences.length);
   const afterConcepts = Object.keys(state.concepts).length;
   const afterEdges = state.edges.length;
   state.recentPulses = pulses.slice(0, 24);
-
-  if (sentences.length > 0) {
-    state.thoughts.push({
-      id: makeId('th'),
-      text: `${sentences.length} cümleyi sindirdim: +${afterConcepts - beforeConcepts} yeni nöron ve +${afterEdges - beforeEdges} yeni yol hafızama katıldı.`,
-      concepts: Object.values(state.concepts)
-        .sort((a, b) => b.createdAt - a.createdAt)
-        .slice(0, 3)
-        .map((c) => c.label),
-      stage: computeEvolution(state).stage,
-      timestamp: now,
-    });
-  }
 
   return {
     state,
@@ -1705,16 +1876,27 @@ export function addManualRelation(
   relation: RelationType,
   targetLabel: string,
   note?: string,
+  evidenceSentence?: string,
 ): KozaMemoryState {
   if (!sourceLabel.trim() || !targetLabel.trim()) return prevState;
-  const state = cloneState(prevState);
+  let state = cloneState(prevState);
   const now = Date.now();
-  const {node: s} = ensureConcept(state, sourceLabel, 'kullanici', 'kavram', note?.trim() || undefined);
-  const {node: t} = ensureConcept(state, targetLabel, 'kullanici', 'kavram');
-  const res = upsertEdge(state, s.id, relation, t.id, 0.35, 'kullanici');
+  const {node: s} = ensureConcept(state, sourceLabel, 'kullanici', 'kavram', note?.trim() || undefined, 'Kullanıcı girişi');
+  const {node: t} = ensureConcept(state, targetLabel, 'kullanici', 'kavram', undefined, 'Kullanıcı girişi');
+  const res = upsertEdge(
+    state,
+    s.id,
+    relation,
+    t.id,
+    0.35,
+    'kullanici',
+    evidenceSentence || note || `${sourceLabel} — ${RELATION_LABELS[relation]} — ${targetLabel}`,
+    'Kullanıcı girişi',
+  );
+  state = detectContradictions(state).state;
   const [va, vb] = alignVectors(s.vector, t.vector, 0.14);
-  s.vector = va;
-  t.vector = vb;
+  state.concepts[s.id].vector = va;
+  state.concepts[t.id].vector = vb;
   state.lastSignalIds = [s.id, t.id];
   state.lastSignalTimestamp = now;
   if (res) {
@@ -1727,12 +1909,48 @@ export function addManualRelation(
         startTime: now,
         durationMs: 760,
         strength: 1,
-        kind: 'growth',
+        kind: res.edge.verificationStatus === 'celiskili' ? 'conflict' : 'growth',
         hop: 0,
       },
     ];
   }
   return state;
+}
+
+export function addBenchmarkItem(
+  prevState: KozaMemoryState,
+  question: string,
+  subjectLabel: string,
+  expectedKeywordsRaw: string,
+  expectedRelation?: RelationType,
+): KozaMemoryState {
+  const keywords = expectedKeywordsRaw
+    .split(',')
+    .map((k) => k.trim())
+    .filter(Boolean);
+  if (!question.trim() || !subjectLabel.trim() || keywords.length === 0) return prevState;
+  const item: LabBenchmarkItem = {
+    id: makeId('ubm'),
+    question: question.trim(),
+    subjectLabel: subjectLabel.trim(),
+    expectedRelation,
+    expectedKeywords: keywords,
+    source: 'kullanici_test',
+    createdAt: Date.now(),
+  };
+  return {
+    ...prevState,
+    benchmarkItems: [...prevState.benchmarkItems, item],
+    updatedAt: Date.now(),
+  };
+}
+
+export function deleteBenchmarkItem(prevState: KozaMemoryState, itemId: string): KozaMemoryState {
+  return {
+    ...prevState,
+    benchmarkItems: prevState.benchmarkItems.filter((b) => b.id !== itemId),
+    updatedAt: Date.now(),
+  };
 }
 
 export function installKnowledgePack(
@@ -1747,15 +1965,15 @@ export function installKnowledgePack(
   const beforeC = Object.keys(state.concepts).length;
   const beforeE = state.edges.length;
   for (const c of pack.concepts) {
-    const {node} = ensureConcept(state, c.label, 'paket', 'kavram', c.note);
+    const {node} = ensureConcept(state, c.label, 'paket', 'kavram', c.note, `Paket: ${pack.name}`);
     if (typeof c.sentiment === 'number') node.sentiment = c.sentiment;
   }
   for (const [src, rel, tgt, w] of pack.edges) {
     const sid = foldTurkish(src);
     const tid = foldTurkish(tgt);
-    if (!state.concepts[sid]) ensureConcept(state, src, 'paket', 'kavram');
-    if (!state.concepts[tid]) ensureConcept(state, tgt, 'paket', 'kavram');
-    upsertEdge(state, sid, rel, tid, w - 0.35, 'paket');
+    if (!state.concepts[sid]) ensureConcept(state, src, 'paket', 'kavram', undefined, `Paket: ${pack.name}`);
+    if (!state.concepts[tid]) ensureConcept(state, tgt, 'paket', 'kavram', undefined, `Paket: ${pack.name}`);
+    upsertEdge(state, sid, rel, tid, w - 0.35, 'paket', `${src} — ${RELATION_LABELS[rel]} — ${tgt}`, `Paket: ${pack.name}`);
   }
   for (const line of pack.corpus) trainMarkovOnText(state, line);
   state.installedPacks.push(packId);
@@ -1793,7 +2011,7 @@ export function addResponseRule(
       createdAt: Date.now(),
     });
   }
-  ensureConcept(state, triggerRaw, 'kullanici', 'kavram', `Özel kural: ${response}`);
+  ensureConcept(state, triggerRaw, 'kullanici', 'kavram', `Özel kural: ${response}`, 'Davranış kuralı');
   return state;
 }
 
@@ -1808,6 +2026,7 @@ export function deleteConcept(prevState: KozaMemoryState, conceptId: string): Ko
   delete state.concepts[conceptId];
   state.edges = state.edges.filter((e) => e.source !== conceptId && e.target !== conceptId);
   state.lastTopicIds = state.lastTopicIds.filter((id) => id !== conceptId);
+  if (state.lastReferentId === conceptId) state.lastReferentId = null;
   return state;
 }
 

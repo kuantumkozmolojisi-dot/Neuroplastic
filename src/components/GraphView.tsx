@@ -1,7 +1,7 @@
 import {FormEvent, useState} from 'react';
 import {Crosshair, Plus, RefreshCw, Trash2, Zap} from 'lucide-react';
 import {EvolutionSnapshot, KozaMemoryState, RelationType} from '../engine/types';
-import {RELATION_LABELS} from '../engine/kozaEngine';
+import {RELATION_LABELS, VERIFICATION_LABELS} from '../engine/kozaEngine';
 import {GraphFilter, NeuralButterflyCanvas} from './NeuralButterflyCanvas';
 
 interface GraphViewProps {
@@ -22,6 +22,7 @@ const ORIGIN_LABELS = {
   metin: 'Metinden çıkarıldı',
   cikarim: 'Örtük çıkarım',
   paket: 'Bilgi paketi',
+  arastirma: 'Araştırma kaynağı',
 };
 
 const FILTER_OPTIONS: Array<{id: GraphFilter; label: string}> = [
@@ -267,8 +268,23 @@ export function GraphView({
                 </div>
               </div>
 
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-slate-500 dark:text-slate-400">
+                <span
+                  className={
+                    selected.verificationStatus === 'celiskili'
+                      ? 'text-rose-500 dark:text-rose-400'
+                      : selected.verificationStatus === 'dogrulandi'
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : 'text-[#D9822B] dark:text-[#E8A849]'
+                  }
+                >
+                  Durum: {VERIFICATION_LABELS[selected.verificationStatus]}
+                </span>
+                <span className="truncate max-w-[190px]">Kaynak: {selected.sourceLabel}</span>
+              </div>
+
               {selected.phonetic && (
-                <div className="mt-3 text-[11px] font-mono text-slate-500 dark:text-slate-400 flex items-center justify-between">
+                <div className="mt-2 text-[11px] font-mono text-slate-500 dark:text-slate-400 flex items-center justify-between">
                   <span>Fonetik örüntü: {selected.phonetic.signature}</span>
                   <span>Ünlü oranı: %{Math.round(selected.phonetic.vowelRatio * 100)}</span>
                 </div>
@@ -310,12 +326,28 @@ export function GraphView({
                             }}
                             className="text-left min-w-0 flex-1 hover:text-[#38BDF8] transition-colors cursor-pointer"
                           >
-                            <div className="font-medium text-slate-800 dark:text-slate-100">
-                              {other.label}
+                            <div className="flex items-center gap-1.5 font-medium text-slate-800 dark:text-slate-100">
+                              <span>{other.label}</span>
+                              <span
+                                className={`text-[10px] font-mono ${
+                                  edge.verificationStatus === 'celiskili'
+                                    ? 'text-rose-500 dark:text-rose-400'
+                                    : edge.verificationStatus === 'dogrulandi'
+                                      ? 'text-emerald-600 dark:text-emerald-400'
+                                      : 'text-slate-500 dark:text-slate-400'
+                                }`}
+                              >
+                                ({VERIFICATION_LABELS[edge.verificationStatus]})
+                              </span>
                             </div>
                             <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono tabular-nums">
                               {RELATION_LABELS[edge.relation]} · güç %{Math.round(edge.weight * 100)} · miyelin %{Math.round(edge.myelination * 100)}
                             </div>
+                            {edge.evidenceSentence && (
+                              <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 italic truncate">
+                                “{edge.evidenceSentence}”
+                              </div>
+                            )}
                           </button>
                           <button
                             type="button"
