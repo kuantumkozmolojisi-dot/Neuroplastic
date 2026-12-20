@@ -322,6 +322,7 @@ export async function orchestrateTaskStep(
       ? task.topic
       : `${task.topic} ${pendingSub.replace(task.topic, '').trim()}`.trim();
   setStep(2, 'tamamlandi', `Hedef alt başlık: ${pendingSub}`, 2);
+  appendAgentRun(nextState, {agent: 'ana_ajan', taskId: task.id, topic: task.topic, action: 'Konu analizi ve görev planı', outcome: `${DOMAIN_LABELS[task.domain || 'biyoloji']} alanında ${task.subtopics.length} alt başlık planlandı.`, ok: true, durationMs: 4});
 
   // Step 3: Araştırma Ajanı executes real multi-source web adapters
   const s3Start = Date.now();
@@ -464,6 +465,7 @@ export async function orchestrateTaskStep(
     evidence: c.text.slice(0, 180),
   }));
   setStep(8, 'tamamlandi', `${newHypotheses.length} yapılandırılmış hipotez üretildi`, 5);
+  appendAgentRun(nextState, {agent: 'akil_yurutme', taskId: task.id, topic: task.topic, action: 'İlişki ve hipotez çıkarımı', outcome: `${newHypotheses.length} kanıta bağlı ilişki hipotezi üretildi.`, ok: newHypotheses.length > 0, durationMs: 5});
 
   // Language Agent pass: adds 1 real glossary term candidate if missing
   const candidateWord = topConcepts.find(
@@ -481,6 +483,7 @@ export async function orchestrateTaskStep(
       }),
     );
   }
+  appendAgentRun(nextState, {agent: 'dil', taskId: task.id, topic: task.topic, action: 'Terim ve sözlük adayı taraması', outcome: candidateWord && newClaims[0] ? `'${candidateWord}' terimi kaynak cümlesiyle sözlüğe eklendi.` : 'Yeni ve yeterli kanıtlı terim adayı bulunmadı.', ok: true, durationMs: 3});
 
   // Step 9: Hafıza Ajanı updates shared 5-layer memory & merges duplicate concepts
   const topicId = foldTurkish(task.topic).replace(/\s+/g, '_').slice(0, 40) || 'arastirma';
@@ -589,6 +592,7 @@ export async function orchestrateTaskStep(
     `Hafızaya eklendi (${topConcepts.length} kavram${mergedRes.mergedCount > 0 ? `, ${mergedRes.mergedCount} tekrar birleşti` : ''})`,
     7,
   );
+  appendAgentRun(nextState, {agent: 'hafiza', taskId: task.id, topic: task.topic, action: 'Ortak hafızayı güncelleme ve tekilleştirme', outcome: `${topConcepts.length} kavram işlendi; ${mergedRes.mergedCount} tekrar birleştirildi.`, ok: true, durationMs: 7});
 
   // Step 10: Test Ajanı adds independent transfer question & evaluates benchmark
   const testKeywords = buildIndependentTestKeywords(task.topic, topConcepts);
@@ -626,6 +630,24 @@ export async function orchestrateTaskStep(
       ...topConcepts.slice(0, 3).map((c) => `${task.topic} ile ${c} arasındaki nedensel ilişki nedir?`),
     ]),
   ).slice(0, 6);
+
+  // Merak Ajanı: düşük değerlendirme sonucu için yinelenmeyen takip araştırması oluşturur.
+  let curiosityCreated = false;
+  if (bench.report.accuracyPercent < 60 && followUps[0]) {
+    const target = followUps[0];
+    const duplicate = tasks.some((queued) => foldTurkish(queued.topic) === foldTurkish(target));
+    if (!duplicate) {
+      const curiosityTask = createResearchTask(target, 'koza_merak', 3, task.adapters);
+      curiosityTask.domain = inferDomainForTopic(target);
+      curiosityTask.pipelineSteps = buildInitialPipeline(target);
+      curiosityTask.attempts = 0;
+      curiosityTask.maxRetries = task.maxRetries;
+      curiosityTask.comprehensionDepth = 'yok';
+      tasks.push(curiosityTask);
+      curiosityCreated = true;
+    }
+  }
+  appendAgentRun(nextState, {agent: 'merak', taskId: task.id, topic: task.topic, action: 'Öğrenme açığına göre yeni hedef planlama', outcome: curiosityCreated ? 'Düşük test sonucu için yeni takip araştırması kuyruğa eklendi.' : 'Yeni hedef gerekmiyor veya yinelenen görev zaten mevcut.', ok: true, durationMs: 4});
 
   // Adaptive re-planning: if contradictions found, lower verification claim honesty & suggest follow-up
   const summaryLines = [
