@@ -205,7 +205,7 @@ async function createApp(): Promise<void> {
     const task = (serverState.researchTasks || []).find((item) => item.id === id);
     if (!task) { res.status(404).json({error: 'Görev bulunamadı.'}); return; }
     // Keep the audit trail: cancellation is represented as a paused task with an explicit reason.
-    serverState.researchTasks = serverState.researchTasks.map((item) =>
+    serverState.researchTasks = (serverState.researchTasks || []).map((item) =>
       item.id === id ? {...item, status: 'duraklatildi', errorMessage: 'Kullanıcı tarafından iptal edildi.', updatedAt: Date.now()} : item,
     );
     await persistState(serverState);
