@@ -137,7 +137,9 @@ export interface AcraSpecialistContribution {
   evidenceGrade?: 'heuristic' | 'input_or_memory_derived';
   auditStatus: AuditStatus;
   rejectionReason?: string;
-} {
+} 
+
+export interface AcraBlackboard {
   sessionId: string;
   goal: string;
   activeCycle: number;
