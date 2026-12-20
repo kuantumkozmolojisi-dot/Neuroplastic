@@ -344,6 +344,27 @@ export async function searchArxiv(query: string, limit = 2): Promise<WebSourceRe
     const rawSummary = (summaryMatch?.[1] || rawTitle).replace(/\s+/g, ' ').trim();
     const pubYear = publishedMatch ? Number(publishedMatch[1]) : undefined;
     const {clean, flagged} = sanitizeExternalText(rawSummary);
+    let excerpt = clean;
+    let depth: WebSourceRecord['depth'] = clean.length >= 260 ? 'genis_metin' : 'baslik_ozet';
+    let fullTextAccess: WebSourceRecord['fullTextAccess'] = 'ozet';
+    // arXiv HTML is open access when available. Keep the abstract if no full-text HTML exists.
+    const htmlUrl = link.replace('/abs/', '/html/');
+    if (/^https:\/\/arxiv\.org\/html\//.test(htmlUrl)) {
+      try {
+        const htmlResponse = await fetchWithTimeout(htmlUrl, 9000);
+        if (htmlResponse.ok) {
+          const html = (await htmlResponse.text()).slice(0, 100_000);
+          const full = sanitizeExternalText(html, 9000);
+          if (full.clean.length >= 2500) {
+            excerpt = full.clean;
+            depth = 'genis_metin';
+            fullTextAccess = 'tam_metin';
+          }
+        }
+      } catch {
+        // The paper remains available as an abstract-only source.
+      }
+    }
     const cred = evaluateSourceCredibility({
       kind: 'akademik',
       publishedYear: pubYear,
@@ -360,9 +381,9 @@ export async function searchArxiv(query: string, limit = 2): Promise<WebSourceRe
       authors: authorMatches.slice(0, 3),
       venue: 'arXiv (Preprint)',
       publishedYear: pubYear,
-      excerpt: clean.slice(0, 1200),
-      depth: clean.length >= 260 ? 'genis_metin' : 'baslik_ozet',
-      fullTextAccess: 'ozet',
+      excerpt: excerpt.slice(0, 9000),
+      depth,
+      fullTextAccess,
       credibilityScore: cred.score,
       credibilityNote: cred.note,
       retrievedAt: now,
