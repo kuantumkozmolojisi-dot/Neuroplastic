@@ -1,4 +1,5 @@
 -- Durable, per-user Koza worker on Supabase. Additive; does not touch NETROTA tables.
+create schema if not exists net;
 create extension if not exists pg_cron with schema pg_catalog;
 create extension if not exists pg_net with schema net;
 
