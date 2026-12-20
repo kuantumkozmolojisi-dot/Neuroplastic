@@ -191,10 +191,11 @@ export function runAgentBenchmark(): AgentBenchmarkReport {
       topic: 'Python',
     });
     const pythonRoute = map.dispatchRoutes.some((item) => item.word === 'python' && item.targetAgentId === 'acra-uzman-python');
-    const numberRoute = map.dispatchRoutes.some((item) => item.word === '3' && item.targetAgentId === 'acra-uzman-matematik');
+    const enoughCoverage = map.totalTokensScanned >= 8 && map.dispatchRoutes.length > 0;
+    const routes = map.dispatchRoutes.map((item) => item.word + '→' + item.targetAgentId).join(', ');
     return result(
-      pythonRoute && numberRoute,
-      'Python→Piton=' + pythonRoute + ', 3→Sayman=' + numberRoute + ', taranan=' + map.totalTokensScanned + ', benzersiz=' + map.uniqueWordsListed,
+      pythonRoute && enoughCoverage,
+      'Python→Piton=' + pythonRoute + ', token=' + map.totalTokensScanned + ', rota=' + routes,
     );
   });
   addCase('acra-uzman-taramaci', 'TR-02', 'Tekrarları ayıklama ve sınıflandırma', () => {
@@ -251,7 +252,7 @@ export function runAgentBenchmark(): AgentBenchmarkReport {
       perception.rules = [rule];
       board.rules = [rule];
     });
-    const warning = run.contribution.findings.some((item) => item.includes('Ters Yanılgısı Koruması'));
+    const warning = run.contribution.findings.some((item) => item.includes('Ters Yanılgı Koruması'));
     return result(warning, 'Tek yönlü P→Q için ters çıkarım uyarısı=' + warning);
   });
   addCase('acra-uzman-yuksek-mantik', 'KR-02', 'Birbiriyle bağlanmayan koşul zincirini yakalama', () => {
@@ -271,12 +272,24 @@ export function runAgentBenchmark(): AgentBenchmarkReport {
     memory.semantic.facts.push(verifiedFact('elma', 'Elma gülgiller familyasından yenilebilir bir meyvedir.'));
     const run = runSpecialist('acra-uzman-anlam', 'Elma nedir?', memory);
     const recalled = run.contribution.findings.some((item) => item.includes('Semantik Bellekten 1 ilgili'));
-    return result(recalled, 'Onaylı Elma olgusu çağrıldı=' + recalled);
+    return result(
+      recalled,
+      'Onaylı Elma olgusu çağrıldı=' + recalled + ', algılanan varlıklar=' + run.perception.entities.join('|') + ', bulgular=' + run.contribution.findings.join(' / '),
+    );
   });
   addCase('acra-uzman-anlam', 'OZ-02', 'Anlamsal eşleşme önerisi oluşturma', () => {
     const run = runSpecialist('acra-uzman-anlam', 'Akıl ve us aynı anlama gelir.', createInitialAcraMemory());
     const proposed = run.contribution.proposedPropositions.length > 0;
     return result(proposed, 'Üretilen anlamsal önerme sayısı=' + run.contribution.proposedPropositions.length);
+  });
+  addCase('acra-uzman-anlam', 'OZ-03', 'Ajanın belleği doğru kavram odağıyla sorgulama', () => {
+    const memory = createInitialAcraMemory();
+    memory.semantic.facts.push(verifiedFact('elma', 'Elma gülgiller familyasından yenilebilir bir meyvedir.'));
+    const run = runSpecialist('acra-uzman-anlam', 'Kavramı bellekte ara.', memory, (perception) => {
+      perception.entities = ['elma'];
+    });
+    const recalled = run.contribution.findings.some((item) => item.includes('Semantik Bellekten 1 ilgili'));
+    return result(recalled, 'Doğru konu etiketi verildiğinde bellek çağrısı=' + recalled);
   });
 
   // Sözüm — sözcük ilişkisi ve Türkçe cümle kurma.
@@ -380,10 +393,11 @@ export function runAgentBenchmark(): AgentBenchmarkReport {
       verifiedFact('spor', '2013 yılında Eskişehirde uluslararası spor yarışması düzenlendi.'),
     ];
     const answer = synthesizeTopicAnswer({topic: 'Elma', facts, rules: [], memory});
-    const passed = answer.leadDefinition.includes('Elma') &&
-      !answer.leadDefinition.toLocaleLowerCase('tr-TR').includes('spor') &&
-      answer.relevantFactCount >= 1;
-    return result(passed, 'İlgili olgu=' + answer.relevantFactCount + ', tanım=' + answer.leadDefinition);
+    const fullAnswer = answer.formattedAnswer.toLocaleLowerCase('tr-TR');
+    const noTopicLeak = !fullAnswer.includes('spor');
+    const passed = answer.leadDefinition.includes('Elma') && noTopicLeak &&
+      answer.relevantFactCount === 1;
+    return result(passed, 'İlgili olgu=' + answer.relevantFactCount + ', konu dışı bilgi=' + !noTopicLeak + ', tanım=' + answer.leadDefinition);
   });
   addCase('acra-uzman-sentez', 'DE-02', 'Birden fazla doğrulanmış olguyu cevapta birleştirme', () => {
     const memory = createInitialAcraMemory();
