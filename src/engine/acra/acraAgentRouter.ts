@@ -102,7 +102,7 @@ export function scoreAcraAgentRouting(input: string, perception: AcraPerceptionR
   return ROUTING_RULES.map((rule) => {
     const reasons = rule.evaluate(input, perception);
     const score = reasons.reduce((total, reason) => {
-      const amount = /niyeti|isteği|istek|tanım\/kavram|matematik görevi|kaynak kodu/i.test(reason) ? 38 : 22;
+      const amount = /niyeti|isteği|istek|tanım\/kavram|matematik görevi|kaynak kodu|kök neden|sorun çözümü/i.test(reason) ? 38 : 22;
       return Math.min(100, total + amount);
     }, 0);
     return {agentId: rule.agentId, score, threshold: rule.threshold, selected: score >= rule.threshold, reasons};
