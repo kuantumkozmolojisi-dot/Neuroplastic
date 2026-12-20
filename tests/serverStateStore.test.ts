@@ -16,7 +16,7 @@ test('atomic state writes survive reload with queued tasks and shared concepts i
     updatedAt: 1,
     concepts: {neuroplasticity: {id: 'neuroplasticity', label: 'Nöroplastisite'}},
     edges: [],
-    researchTasks: [{id: 'task-1', topic: 'Nöroplastisite', status: 'planlandi', priority: 4}],
+    researchTasks: [{id: 'task-1', topic: 'Nöroplastisite', status: 'planlandi', priority: 4, updatedAt: 1}],
   } as never;
   await persistState(state);
   await flushPersistentState();
