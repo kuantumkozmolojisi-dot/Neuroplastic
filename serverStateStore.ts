@@ -90,7 +90,7 @@ export function persistState(state: KozaMemoryState): Promise<void> {
         'INSERT INTO research_tasks(id, topic, status, priority, updated_at, payload) VALUES(?, ?, ?, ?, ?, ?)',
       );
       for (const task of state.researchTasks || []) {
-        taskInsert.run(task.id, task.topic, task.status, task.priority, task.updatedAt, JSON.stringify(task));
+        taskInsert.run(task.id, task.topic, task.status, Number(task.priority ?? 3), Number(task.updatedAt ?? Date.now()), JSON.stringify(task));
       }
 
       db.exec('DELETE FROM agent_runs');
