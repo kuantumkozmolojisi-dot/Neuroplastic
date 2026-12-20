@@ -75,6 +75,7 @@ const STATUS_LABELS: Record<ResearchTask['status'], string> = {
   duraklatildi: 'Duraklatıldı',
   tamamlandi: 'Tamamlandı',
   hata: 'Hata',
+  iptal: 'İptal edildi',
 };
 
 const DEPTH_LABELS: Record<NonNullable<ResearchTask['comprehensionDepth']>, string> = {
