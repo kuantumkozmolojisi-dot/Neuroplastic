@@ -10,7 +10,7 @@ Koza is a research and learning workspace with a browser UI and an optional Node
 - The backend is designed for one active worker process per data directory. Do not run multiple replicas against the same JSON store.
 - The backend API requires `KOZA_API_TOKEN` outside local development. Configure exact allowed browser origins in `KOZA_ALLOWED_ORIGINS`.
 - `/api/health` reports backend status only; task and research routes require a Bearer token.
-- No paid model provider is activated by default. The local hybrid engine is clearly reported when no external model is configured.
+- No paid model provider is activated by default. An optional OpenAI-compatible model adapter can be enabled only by explicitly setting its endpoint, model name, and API key on the backend host. If configured, it generates a clearly labelled, source-linked draft; it does not promote claims to verified facts. Provider pricing must be reviewed before enabling it.
 
 ## Backend setup
 
