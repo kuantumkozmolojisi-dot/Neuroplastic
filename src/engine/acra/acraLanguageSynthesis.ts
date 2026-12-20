@@ -193,6 +193,22 @@ export function compareWordsLexicalAndSemantic(
       (rootB.length >= 3 && rootA.startsWith(rootB)));
 
   if (isRootMatch) {
+    const derivationalSuffix =
+      /(lik|lık|luk|lük|sizlik|sızlık|suzluk|süzlük|siz|sız|suz|süz|cı|ci|cu|cü|çı|çi|çü|çu|laş|leş|laştır|leştir|laştırma|leştirme)$/i;
+    const hasDerivationalForm = derivationalSuffix.test(fA) || derivationalSuffix.test(fB);
+    return {
+      wordA: cleanA,
+      wordB: cleanB,
+      rootA,
+      rootB,
+      relationType: 'ayni_kok',
+      isEquivalentMeaning: rootA === rootB && !hasDerivationalForm,
+      confidence: 96,
+      explanation: hasDerivationalForm
+        ? `"${cleanA}" ve "${cleanB}" ortak kökten türemiştir; türetme eki anlamı değiştirebildiği için eş anlamlı sayılmaz.`
+        : `"${cleanA}" ve "${cleanB}" aynı sözcüğün çekimli biçimleri olarak değerlendirilir.`,
+    };
+  }
     return {
       wordA: cleanA,
       wordB: cleanB,

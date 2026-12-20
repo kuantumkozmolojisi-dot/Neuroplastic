@@ -413,7 +413,7 @@ describe('BAŞLİDER ACRA 1.0 — Otonom Bilişsel Çekirdek ve Doğrulama Testl
     expect(mathSpec!.findings.some((f) => f.includes('x = 5'))).toBe(true);
   });
 
-  it('18. "Ayva nedir?" sorusunda kırık "Ayva (Cydonia oblonga)." parçasını ve ilgisiz "alborz/province" sızıntısını Mizan-G v6.0 ile engeller', async () => {
+  it('18. "Ayva nedir?" sorusunda kırık "Ayva (Cydonia oblonga)." parçasını ve ilgisiz "alborz/province" sızıntısını Mizan-G v6.1 ile engeller', async () => {
     // Seed unrelated geographic facts in semantic memory that previously leaked via induction
     const pollutedMem = runBasliderAcra(
       'Alborz bir province olarak sınıflanır. Tehran bir province olarak sınıflanır.',
@@ -445,7 +445,7 @@ describe('BAŞLİDER ACRA 1.0 — Otonom Bilişsel Çekirdek ve Doğrulama Testl
 
     expect(trace.finalSession.gatekeeper).toBeDefined();
     expect(trace.finalSession.gatekeeper.codename).toBe('Mizan-G');
-    expect(trace.finalSession.gatekeeper.version).toBe('v6.0');
+    expect(trace.finalSession.gatekeeper.version).toBe('v6.1');
     expect(trace.synthesizedKnowledgeAnswer.toLowerCase()).toContain('gülgiller');
     expect(trace.synthesizedKnowledgeAnswer).not.toContain('Ayva (Cydonia oblonga).');
     expect(trace.synthesizedKnowledgeAnswer.toLowerCase()).not.toContain('alborz');
@@ -453,7 +453,7 @@ describe('BAŞLİDER ACRA 1.0 — Otonom Bilişsel Çekirdek ve Doğrulama Testl
     expect(trace.synthesizedKnowledgeAnswer).not.toContain('Soğuğa dayanıklıdır 7');
   });
 
-  it('19. Zorunlu Çıkış Kapısı (Mizan-G v6.0) her taslağı denetler; bozuk cümleleri reddeder ve yapışık ifadeleri mantıklı cümleye onarır', () => {
+  it('19. Zorunlu Çıkış Kapısı (Mizan-G v6.1) her taslağı denetler; bozuk cümleleri reddeder ve yapışık ifadeleri mantıklı cümleye onarır', () => {
     const vStub = evaluateTurkishSentenceQuality('Ayva (Cydonia oblonga).', 'ayva');
     expect(vStub.isValid).toBe(false);
     expect(vStub.isFragment).toBe(true);
@@ -514,7 +514,7 @@ describe('BAŞLİDER ACRA 1.0 — Otonom Bilişsel Çekirdek ve Doğrulama Testl
     expect(kirac?.findings.some((f) => f.includes('Karşı-Örnek'))).toBe(true);
   });
 
-  it('21. "Elma nedir?" sorusunda anında "Ben bunu bilmiyorum, bunu öğrenmeliyim" canlı akışını başlatır ve Taramacı v5.5 ile yanıtı otomatik kurar', async () => {
+  it('21. "Elma nedir?" sorusunda anında "Ben bunu bilmiyorum, bunu öğrenmeliyim" canlı akışını başlatır ve Taramacı v5.6 ile yanıtı otomatik kurar', async () => {
     const mem = createInitialAcraMemory();
     const stages: AcraLiveProgress[] = [];
 
@@ -553,7 +553,7 @@ describe('BAŞLİDER ACRA 1.0 — Otonom Bilişsel Çekirdek ve Doğrulama Testl
     expect(trace.synthesizedKnowledgeAnswer.toLowerCase()).toContain('gülgiller');
   });
 
-  it('22. Taramacı v5.5 kelimeleri hızla listeler/dağıtır ve Sözüm v5.5 bu niteliklerden mantıklı cümle kurar', () => {
+  it('22. Taramacı v5.6 kelimeleri hızla listeler/dağıtır ve Sözüm v5.6 bu niteliklerden mantıklı cümle kurar', () => {
     const mem = createInitialAcraMemory();
     const rapid = runRapidWordIndexAndDispatch({
       input: 'Elma hakkında bilgi ver',
@@ -564,7 +564,7 @@ describe('BAŞLİDER ACRA 1.0 — Otonom Bilişsel Çekirdek ve Doğrulama Testl
     });
 
     expect(rapid.codename).toBe('Taramacı');
-    expect(rapid.version).toBe('v5.5');
+    expect(rapid.version).toBe('v5.6');
     expect(rapid.elapsedMs).toBeLessThan(50);
     expect(rapid.buckets.ozellikler.length).toBeGreaterThanOrEqual(2);
     expect(rapid.dispatchRoutes.some((r) => r.targetAgentId.startsWith('acra-uzman-'))).toBe(true);

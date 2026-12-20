@@ -184,15 +184,13 @@ export function runAgentBenchmark(): AgentBenchmarkReport {
     return result(!run.audit.passed && blocked, 'Denetim=' + run.audit.passed + ', engellenen iddia=' + run.audit.blockedFromSemanticCount + ', çelişki=' + run.audit.contradictionsDetected.length);
   });
 
-  addCase('baslider-core', 'BL-04', 'Koşul öncülünden modus ponens çıkarımı', () => {
+  addCase('baslider-core', 'BL-04', 'İki koşullu kuralı yeni bir üst kurala zincirleme', () => {
     const run = runBasliderAcra(
-      'Eğer sıcaklık artarsa buharlaşma artar. Sıcaklık artıyor.',
+      'Sıcaklık artarsa buharlaşma artar. Buharlaşma artarsa nem yükselir.',
       createInitialAcraMemory(),
     );
-    const derived = run.novelConclusions.some((item) =>
-      item.conclusionProposition.object.toLowerCase().includes('buharlasma'),
-    );
-    return result(derived, 'Modus ponens sonucu üretildi=' + derived + ', yeni çıkarım=' + run.novelConclusions.length);
+    const derived = run.novelConclusions.some((item) => item.subMode === 'kosul_zinciri');
+    return result(derived, 'A→B→C zincirinden yeni A→C kuralı üretildi=' + derived + ', yeni çıkarım=' + run.novelConclusions.length);
   });
 
   // Taramacı — kavram çıkarımı ve doğru uzman yönlendirme.
