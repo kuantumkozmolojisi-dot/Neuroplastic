@@ -54,6 +54,40 @@ describe('ACRA specialist routing and evidence discipline', () => {
     expect(report.rejectedIds).toContain('inf-unknown-premise');
   });
 
+
+  it('accepts valid chained inferences whose premise IDs resolve to board items', () => {
+    const makeProposition = (id: string, subject: string, object: string, source: 'girdi' | 'cikarim') => ({
+      id, subject, relation: 'is_a', object, polarity: 1 as const, quantifier: 'tekil' as const,
+      rawText: `${subject} bir ${object}`, source, evidenceIds: ['test-evidence'],
+      confidence: 0.9, auditStatus: 'bekliyor' as const,
+    });
+    const inputFact = makeProposition('input-premise', 'A', 'B', 'girdi');
+    const firstConclusion = makeProposition('derived-first', 'A', 'C', 'cikarim');
+    const secondConclusion = makeProposition('derived-second', 'A', 'D', 'cikarim');
+    const board: AcraBlackboard = {
+      sessionId: 'valid-chain-session', goal: 'zincirleme çıkarım', activeCycle: 1,
+      propositions: [inputFact], rules: [],
+      inferences: [
+        {
+          id: 'inf-first', mode: 'tumdengelim', premiseIds: ['input-premise'],
+          ruleUsed: 'first rule', conclusionText: firstConclusion.rawText,
+          conclusionProposition: firstConclusion, evidenceTrail: [inputFact.rawText],
+          confidence: 0.9, isNovelConclusion: true, cycle: 1, auditStatus: 'bekliyor',
+        },
+        {
+          id: 'inf-second', mode: 'tumdengelim', premiseIds: ['derived-first'],
+          ruleUsed: 'second rule', conclusionText: secondConclusion.rawText,
+          conclusionProposition: secondConclusion, evidenceTrail: [firstConclusion.rawText],
+          confidence: 0.9, isNovelConclusion: true, cycle: 1, auditStatus: 'bekliyor',
+        },
+      ],
+      hypotheses: [], gaps: [], specialistContributions: [], contradictions: [],
+    };
+    const report = auditReasoningSession(board, createInitialAcraMemory().semantic);
+    expect(board.inferences.every((item) => item.auditStatus === 'onaylandi')).toBe(true);
+    expect(report.passed).toBe(true);
+  });
+
   it('keeps findings-only specialists cautious instead of treating reports as verified facts', () => {
     const board: AcraBlackboard = {
       sessionId: 'test-session', goal: 'test', activeCycle: 1, propositions: [], rules: [],
