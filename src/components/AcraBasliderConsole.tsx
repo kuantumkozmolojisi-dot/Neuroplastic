@@ -1,6 +1,7 @@
 import {FormEvent, useState} from 'react';
 import {
   Activity,
+  AlertCircle,
   Brain,
   Check,
   CheckCircle2,
@@ -8,26 +9,45 @@ import {
   ChevronUp,
   Copy,
   Database,
+  ExternalLink,
   GitBranch,
   History,
   Layers,
+  Loader2,
+  PackageCheck,
   Play,
   Plus,
   RotateCcw,
+  Search,
   ShieldCheck,
   SlidersHorizontal,
   XCircle,
 } from 'lucide-react';
-import {AcraMemoryState, AcraSessionResult} from '../engine/acra/types';
+import {
+  AcraMemoryState,
+  AcraSessionResult,
+  AutonomousKnowledgeTrace,
+  KnowledgeCategory,
+} from '../engine/acra/types';
 
 interface AcraBasliderConsoleProps {
   memory: AcraMemoryState;
   sessions: AcraSessionResult[];
+  knowledgeTraces: AutonomousKnowledgeTrace[];
+  running: boolean;
   onRunAcra: (input: string, selectedAgentIds?: string[]) => void;
+  onRunAutonomousAcra: (
+    input: string,
+    options?: {selectedAgentIds?: string[]; forceResearch?: boolean},
+  ) => Promise<void>;
   onResetAcraMemory: () => void;
 }
 
 const CHALLENGE_EXAMPLES: Array<{label: string; prompt: string}> = [
+  {
+    label: 'Bilinmeyeni Öğren (Elma)',
+    prompt: 'Elma nedir?',
+  },
   {
     label: 'Tümdengelim (Kıyas)',
     prompt: 'Tüm kuşlar tüylüdür. Penguen bir kuştur. O halde penguen nasıldır?',
@@ -56,6 +76,15 @@ const CHALLENGE_EXAMPLES: Array<{label: string; prompt: string}> = [
       '3 sunucu 120 GB bellek kullanıyorsa 5 sunucu kaç GB kullanır? Ayrıca BFS ile en kısa yol bulan Python fonksiyonu yaz.',
   },
 ];
+
+const CATEGORY_LABEL: Record<KnowledgeCategory, string> = {
+  tanim_kavram: 'Kavram & Tanım',
+  nicel_veri: 'Nicel / Ölçüm',
+  dil_yapi: 'Dil Bilgisi',
+  kod_algoritma: 'Kod & Algoritma',
+  sistem_strateji: 'Sistem & Risk',
+  mantik_kural: 'Mantık & Kural',
+};
 
 const SPECIALIST_CATALOG = [
   {
@@ -120,14 +149,17 @@ const SUBMODE_TR: Record<string, string> = {
 export function AcraBasliderConsole({
   memory,
   sessions,
+  knowledgeTraces,
+  running,
   onRunAcra,
+  onRunAutonomousAcra,
   onResetAcraMemory,
 }: AcraBasliderConsoleProps) {
   const [input, setInput] = useState('');
   const [teachInput, setTeachInput] = useState('');
-  const [activeSubTab, setActiveSubTab] = useState<'reasoning' | 'blackboard' | 'memory' | 'scope'>(
-    'reasoning',
-  );
+  const [activeSubTab, setActiveSubTab] = useState<
+    'reasoning' | 'depot' | 'blackboard' | 'memory' | 'scope'
+  >('reasoning');
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
   const [showAgentPicker, setShowAgentPicker] = useState(false);
   const [pickedAgentIds, setPickedAgentIds] = useState<string[]>([]);
@@ -139,13 +171,35 @@ export function AcraBasliderConsole({
     sessions[0] ||
     null;
 
-  const handleSubmit = (e: FormEvent) => {
+  const activeTrace =
+    (activeSession
+      ? knowledgeTraces.find((t) => t.finalSession.sessionId === activeSession.sessionId)
+      : null) ||
+    knowledgeTraces.find((t) => t.depotManifest !== null) ||
+    knowledgeTraces[0] ||
+    null;
+
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     const cleaned = input.trim();
-    if (!cleaned) return;
-    onRunAcra(cleaned, pickedAgentIds.length > 0 ? pickedAgentIds : undefined);
+    if (!cleaned || running) return;
     setSelectedSessionId(null);
     setInput('');
+    await onRunAutonomousAcra(cleaned, {
+      selectedAgentIds: pickedAgentIds.length > 0 ? pickedAgentIds : undefined,
+      forceResearch: false,
+    });
+  };
+
+  const handleForceResearch = async () => {
+    const cleaned = input.trim();
+    if (!cleaned || running) return;
+    setSelectedSessionId(null);
+    setInput('');
+    await onRunAutonomousAcra(cleaned, {
+      selectedAgentIds: pickedAgentIds.length > 0 ? pickedAgentIds : undefined,
+      forceResearch: true,
+    });
   };
 
   const handleTeachRule = (e: FormEvent) => {
@@ -188,6 +242,7 @@ export function AcraBasliderConsole({
           <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-[#0B0F17] border border-slate-200/80 dark:border-slate-800 overflow-x-auto">
             {[
               {id: 'reasoning' as const, label: 'Analiz & Kanıt', icon: Brain},
+              {id: 'depot' as const, label: 'Depo & Doğrulama', icon: PackageCheck},
               {id: 'blackboard' as const, label: 'Ortak Alan', icon: Activity},
               {id: 'memory' as const, label: '4 Katmanlı Bellek', icon: Database},
               {id: 'scope' as const, label: 'Uzman Kapsamı', icon: Layers},
@@ -214,38 +269,53 @@ export function AcraBasliderConsole({
         </div>
 
         {/* Prompt & Controls Area */}
-        <form onSubmit={handleSubmit} className="p-5 md:px-6 space-y-3">
+        <form onSubmit={(e) => void handleSubmit(e)} className="p-5 md:px-6 space-y-3">
           <div className="flex flex-col md:flex-row gap-3">
             <textarea
               rows={2}
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder='Öncül, kural veya problem yazın (ör. "Sıcaklık artarsa nem yükselir. Nem yükselirse yağış artar." veya "3 sunucu 120 GB ise 5 sunucu?")...'
+              placeholder='Soru sorun veya kural girin (ör. "Elma nedir?" veya "Sıcaklık artarsa nem yükselir...")'
               className="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0B0F17] px-3.5 py-2.5 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-[#E8A849]"
             />
-            <div className="flex md:flex-col gap-2 shrink-0">
+            <div className="flex flex-wrap md:flex-col gap-2 shrink-0">
               <button
                 type="submit"
-                disabled={!input.trim()}
-                className="flex-1 md:w-40 px-5 py-2.5 rounded-lg bg-[#E8A849] text-[#090C11] text-xs font-semibold hover:bg-[#F0B65E] disabled:opacity-40 inline-flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap transition-colors"
+                disabled={!input.trim() || running}
+                className="flex-1 md:w-44 px-4 py-2 rounded-lg bg-[#E8A849] text-[#090C11] text-xs font-semibold hover:bg-[#F0B65E] disabled:opacity-40 inline-flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap transition-colors"
               >
-                <Play className="w-4 h-4" />
-                <span>Akıl Yürüt</span>
+                {running ? (
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                ) : (
+                  <Play className="w-4 h-4" />
+                )}
+                <span>{running ? 'Araştırılıyor...' : 'Akıl Yürüt'}</span>
               </button>
-              <button
-                type="button"
-                onClick={() => setShowAgentPicker((v) => !v)}
-                className={`px-3 py-1.5 rounded-lg border text-[11px] font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors ${
-                  pickedAgentIds.length > 0
-                    ? 'border-[#38BDF8] text-[#0284C7] dark:text-[#7DD3FC]'
-                    : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-slate-400'
-                }`}
-              >
-                <SlidersHorizontal className="w-3 h-3" />
-                <span>
-                  {pickedAgentIds.length > 0 ? `${pickedAgentIds.length} Uzman Seçili` : 'Otomatik Uzmanlar'}
-                </span>
-              </button>
+              <div className="flex gap-1.5">
+                <button
+                  type="button"
+                  disabled={!input.trim() || running}
+                  onClick={() => void handleForceResearch()}
+                  title="Doğrudan web araştırması yap, Depo Ajanı ile uzmanlara ayır ve doğrulat"
+                  className="flex-1 px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:border-[#38BDF8] disabled:opacity-40 inline-flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap transition-colors"
+                >
+                  <Search className="w-3 h-3 text-[#38BDF8]" />
+                  <span>Araştır & Dağıt</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setShowAgentPicker((v) => !v)}
+                  title="Uzman filtresi"
+                  className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-medium inline-flex items-center justify-center gap-1 cursor-pointer whitespace-nowrap transition-colors ${
+                    pickedAgentIds.length > 0
+                      ? 'border-[#38BDF8] text-[#0284C7] dark:text-[#7DD3FC]'
+                      : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-slate-400'
+                  }`}
+                >
+                  <SlidersHorizontal className="w-3 h-3" />
+                  <span>{pickedAgentIds.length > 0 ? pickedAgentIds.length : 'Oto'}</span>
+                </button>
+              </div>
             </div>
           </div>
 
@@ -334,7 +404,10 @@ export function AcraBasliderConsole({
                 <div className="space-y-1 max-w-2xl">
                   <div className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
                     {activeSession.plan.cyclesRun} döngü · {activeSession.plan.replanCount} revizyon ·{' '}
-                    {activeSession.durationMs} ms · Sıfır Dış API
+                    {activeSession.durationMs} ms ·{' '}
+                    {activeTrace?.triggeredResearch
+                      ? `Otonom Web + Depo (${activeTrace.sourcesFound.length} kaynak)`
+                      : 'Sıfır Dış API (Semantik Bellek)'}
                   </div>
                   <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
                     {activeSession.input}
@@ -363,6 +436,94 @@ export function AcraBasliderConsole({
                   </div>
                 </div>
               </div>
+
+              {/* Honest Ignorance + Autonomous Research -> Depo -> Verifier -> Specialist Trace */}
+              {activeTrace &&
+                activeTrace.finalSession.sessionId === activeSession.sessionId &&
+                (activeTrace.ignoranceReport || activeTrace.triggeredResearch) && (
+                  <div className="border-b border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-[#10151E]">
+                    {activeTrace.ignoranceReport && (
+                      <div className="px-5 py-4 md:px-6 border-b border-slate-200/70 dark:border-slate-800/70 space-y-1.5 text-xs">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-2 font-semibold text-amber-600 dark:text-amber-400">
+                            <AlertCircle className="w-4 h-4 shrink-0" />
+                            <span>{activeTrace.ignoranceReport.honestStatement}</span>
+                          </span>
+                          <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                            Hedef Birim: {activeTrace.ignoranceReport.missingForAgentName}
+                          </span>
+                        </div>
+                        <ul className="space-y-0.5 text-slate-600 dark:text-slate-300 pl-6">
+                          {activeTrace.ignoranceReport.whyUnknown.map((why, idx) => (
+                            <li key={idx}>• {why}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+
+                    {activeTrace.pipelineSteps.length > 0 && (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 divide-y sm:divide-y-0 sm:divide-x divide-slate-200/70 dark:divide-slate-800/70 text-xs">
+                        {activeTrace.pipelineSteps.map((ps) => (
+                          <div key={ps.step} className="px-4 py-3 space-y-1">
+                            <div className="flex items-center justify-between gap-1 font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                              <span>Adım {ps.step}</span>
+                              <span
+                                className={
+                                  ps.status === 'tamamlandi'
+                                    ? 'text-emerald-600 dark:text-emerald-400'
+                                    : ps.status === 'uyari'
+                                      ? 'text-amber-600 dark:text-amber-400'
+                                      : 'text-rose-500'
+                                }
+                              >
+                                {ps.actor}
+                              </span>
+                            </div>
+                            <div className="font-semibold text-slate-900 dark:text-white leading-snug">
+                              {ps.title}
+                            </div>
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
+                              {ps.detail}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {activeTrace.sourcesFound.length > 0 && (
+                      <div className="px-5 py-2.5 md:px-6 border-t border-slate-200/70 dark:border-slate-800/70 flex flex-wrap items-center justify-between gap-3 text-[11px] text-slate-500 dark:text-slate-400">
+                        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
+                          <span className="font-medium text-slate-700 dark:text-slate-300">
+                            Doğrulanan Kaynaklar:
+                          </span>
+                          {activeTrace.sourcesFound.map((src, i) => (
+                            <a
+                              key={i}
+                              href={src.url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className="inline-flex items-center gap-1 text-[#0284C7] dark:text-[#7DD3FC] hover:underline"
+                            >
+                              <span>
+                                {src.title} ({src.adapter} · {src.credibilityScore}/100)
+                              </span>
+                              <ExternalLink className="w-3 h-3 shrink-0" />
+                            </a>
+                          ))}
+                        </div>
+                        {activeTrace.depotManifest && (
+                          <button
+                            type="button"
+                            onClick={() => setActiveSubTab('depot')}
+                            className="font-medium text-[#D9822B] dark:text-[#E8A849] hover:underline cursor-pointer shrink-0"
+                          >
+                            Depo Dağıtımını İncele ({activeTrace.depotManifest.deliveredCount} teslim)
+                          </button>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
 
               {/* Grounded Final Synthesis */}
               <div className="p-5 md:p-6 bg-slate-50/60 dark:bg-[#0D121A] border-b border-slate-200/80 dark:border-slate-800/80 text-sm leading-relaxed text-slate-800 dark:text-slate-200 whitespace-pre-line">
@@ -573,6 +734,136 @@ export function AcraBasliderConsole({
             Yukarıdan bir problem girin veya hazır senaryolardan birini seçin; Başlider bağımsız çıkarımını, kanıt yolunu ve denetçi onayını göstersin.
           </section>
         )
+      )}
+
+      {activeSubTab === 'depot' && (
+        <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#10151E] overflow-hidden">
+          {activeTrace && activeTrace.depotManifest ? (
+            <>
+              <div className="p-5 md:px-6 flex flex-wrap items-center justify-between gap-4 border-b border-slate-200/80 dark:border-slate-800/80">
+                <div>
+                  <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
+                    Depo Ajanı Dağıtımı & Çift Doğrulama Teslimat Defteri
+                  </h2>
+                  <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                    {activeTrace.depotManifest.depotAgentName} her cümleyi konusuna göre uzman birime ayırır;{' '}
+                    {activeTrace.depotManifest.verifierAgentName} doğruluğu ve hedef ajanı onaylar.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-4 text-xs font-mono tabular-nums">
+                  <span className="text-slate-700 dark:text-slate-200">
+                    {activeTrace.depotManifest.totalPacketsExtracted} paket
+                  </span>
+                  <span className="text-emerald-600 dark:text-emerald-400">
+                    {activeTrace.depotManifest.deliveredCount} teslim edildi
+                  </span>
+                  <span className="text-[#0284C7] dark:text-[#7DD3FC]">
+                    {activeTrace.depotManifest.reroutedCount} rota düzeltildi
+                  </span>
+                  <span className="text-rose-500">
+                    {activeTrace.depotManifest.rejectedCount} reddedildi
+                  </span>
+                </div>
+              </div>
+
+              {activeTrace.depotManifest.crossSourceWarnings.length > 0 && (
+                <div className="px-5 py-3 md:px-6 border-b border-slate-200/80 dark:border-slate-800/80 bg-amber-50/50 dark:bg-amber-950/20 text-xs text-amber-800 dark:text-amber-300 space-y-1">
+                  {activeTrace.depotManifest.crossSourceWarnings.map((w, idx) => (
+                    <div key={idx}>• Çapraz kaynak uyarısı: {w}</div>
+                  ))}
+                </div>
+              )}
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead className="bg-slate-50 dark:bg-[#0B0F17] border-b border-slate-200/80 dark:border-slate-800/80 text-slate-500 dark:text-slate-400">
+                    <tr>
+                      <th className="py-2.5 px-4 font-medium whitespace-nowrap">Alan</th>
+                      <th className="py-2.5 px-4 font-medium">Ayrıştırılan Bilgi & Kaynak</th>
+                      <th className="py-2.5 px-4 font-medium whitespace-nowrap">Yetkili Ajan</th>
+                      <th className="py-2.5 px-4 font-medium whitespace-nowrap">Doğrulama & Rota</th>
+                      <th className="py-2.5 px-4 font-medium whitespace-nowrap">Teslimat Fişi</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200/80 dark:divide-slate-800/80">
+                    {activeTrace.depotManifest.verifications.map((v) => (
+                      <tr key={v.packetId} className="align-top">
+                        <td className="py-3 px-4 font-mono text-[11px] text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                          {CATEGORY_LABEL[v.category]}
+                        </td>
+                        <td className="py-3 px-4 space-y-1 max-w-md">
+                          <div className="text-slate-900 dark:text-slate-100 leading-relaxed">
+                            {v.summaryText}
+                          </div>
+                          <a
+                            href={v.sourceUrl}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1 text-[11px] text-[#0284C7] dark:text-[#7DD3FC] hover:underline"
+                          >
+                            <span>{v.sourceTitle}</span>
+                            <ExternalLink className="w-3 h-3" />
+                          </a>
+                        </td>
+                        <td className="py-3 px-4 font-medium text-slate-900 dark:text-white whitespace-nowrap">
+                          {v.agentName}
+                        </td>
+                        <td className="py-3 px-4 whitespace-nowrap font-mono text-[11px] space-y-0.5">
+                          <div
+                            className={
+                              v.contentStatus === 'dogrulandi'
+                                ? 'text-emerald-600 dark:text-emerald-400'
+                                : 'text-rose-500'
+                            }
+                          >
+                            {v.contentStatus === 'dogrulandi' ? 'İçerik Doğrulandı' : 'Reddedildi'}
+                          </div>
+                          <div
+                            className={
+                              v.routingStatus === 'yeniden_yonlendirildi'
+                                ? 'text-[#D9822B] dark:text-[#E8A849]'
+                                : 'text-slate-500 dark:text-slate-400'
+                            }
+                          >
+                            {v.routingStatus === 'yeniden_yonlendirildi'
+                              ? 'Rota Onarıldı'
+                              : 'Doğru Rota'}
+                          </div>
+                        </td>
+                        <td className="py-3 px-4 max-w-xs space-y-0.5">
+                          <div
+                            className={`font-semibold ${
+                              v.deliveryReceipt === 'teslim_alindi'
+                                ? 'text-emerald-600 dark:text-emerald-400'
+                                : 'text-rose-500'
+                            }`}
+                          >
+                            {v.deliveryReceipt === 'teslim_alindi'
+                              ? 'Teslim Alındı'
+                              : 'İade Edildi'}
+                          </div>
+                          <div className="text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
+                            {v.verificationNote}
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          ) : (
+            <div className="p-8 text-center text-xs text-slate-500 dark:text-slate-400 space-y-2">
+              <p>
+                Henüz bir web araştırması veya Depo dağıtımı çalışmadı. Üstten{' '}
+                <strong className="text-slate-700 dark:text-slate-200">&ldquo;Elma nedir?&rdquo;</strong>{' '}
+                yazın ya da herhangi bir konuyu{' '}
+                <strong className="text-slate-700 dark:text-slate-200">&ldquo;Araştır &amp; Dağıt&rdquo;</strong>{' '}
+                ile gönderin.
+              </p>
+            </div>
+          )}
+        </section>
       )}
 
       {activeSubTab === 'blackboard' && (

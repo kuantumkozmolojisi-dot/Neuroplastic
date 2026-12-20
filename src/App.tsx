@@ -110,13 +110,14 @@ import {
   runPresidentForemanWorkers,
   spawnCustomMicroAgent,
 } from './engine/microBrainHierarchy';
-import {AcraMemoryState, AcraSessionResult} from './engine/acra/types';
+import {AcraMemoryState, AcraSessionResult, AutonomousKnowledgeTrace} from './engine/acra/types';
 import {
   createInitialAcraMemory,
   loadAcraMemoryFromIndexedDB,
   saveAcraMemoryToIndexedDB,
 } from './engine/acra/acraMemory';
 import {runBasliderAcra} from './engine/acra/basliderCore';
+import {runAutonomousKnowledgePipeline} from './engine/acra/acraKnowledgePipeline';
 
 const DEFAULT_AUTOMATION_RULES: AutomationRule[] = [
   {
@@ -213,6 +214,8 @@ export default function App() {
   const [hierarchyReports, setHierarchyReports] = useState<HierarchyExecutionReport[]>([]);
   const [acraMemory, setAcraMemory] = useState<AcraMemoryState>(() => createInitialAcraMemory());
   const [acraSessions, setAcraSessions] = useState<AcraSessionResult[]>([]);
+  const [knowledgeTraces, setKnowledgeTraces] = useState<AutonomousKnowledgeTrace[]>([]);
+  const [acraRunning, setAcraRunning] = useState<boolean>(false);
   const acraHydratedRef = useRef<boolean>(false);
   const [backendHealth, setBackendHealth] = useState<BackendHealthStatus>({
     connected: false,
@@ -890,11 +893,36 @@ export default function App() {
     setAcraSessions((prevSessions) => [result, ...prevSessions].slice(0, 20));
   }, []);
 
+  const handleRunAutonomousAcra = useCallback(
+    async (
+      input: string,
+      options?: {selectedAgentIds?: string[]; forceResearch?: boolean},
+    ) => {
+      if (acraRunning) return;
+      lastActivityRef.current = Date.now();
+      setAcraRunning(true);
+      try {
+        const trace = await runAutonomousKnowledgePipeline(input, acraMemoryRef.current, {
+          selectedAgentIds: options?.selectedAgentIds,
+          forceResearch: options?.forceResearch,
+        });
+        acraMemoryRef.current = trace.finalSession.memoryAfter;
+        setAcraMemory(trace.finalSession.memoryAfter);
+        setAcraSessions((prev) => [trace.finalSession, ...prev].slice(0, 20));
+        setKnowledgeTraces((prev) => [trace, ...prev].slice(0, 20));
+      } finally {
+        setAcraRunning(false);
+      }
+    },
+    [acraRunning],
+  );
+
   const handleResetAcraMemory = useCallback(() => {
     const fresh = createInitialAcraMemory();
     acraMemoryRef.current = fresh;
     setAcraMemory(fresh);
     setAcraSessions([]);
+    setKnowledgeTraces([]);
     void saveAcraMemoryToIndexedDB(fresh);
   }, []);
 
@@ -1285,7 +1313,10 @@ export default function App() {
             onToggleVoice={handleToggleVoice}
             acraMemory={acraMemory}
             acraSessions={acraSessions}
+            knowledgeTraces={knowledgeTraces}
+            acraRunning={acraRunning}
             onRunAcra={handleRunAcra}
+            onRunAutonomousAcra={handleRunAutonomousAcra}
             onResetAcraMemory={handleResetAcraMemory}
           />
         )}

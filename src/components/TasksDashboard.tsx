@@ -45,7 +45,11 @@ import {AutomationPanel} from './AutomationPanel';
 import {MicroBrainCommandConsole} from './MicroBrainCommandConsole';
 import {AcraBasliderConsole} from './AcraBasliderConsole';
 import {ChatView} from './ChatView';
-import type {AcraMemoryState, AcraSessionResult} from '../engine/acra/types';
+import type {
+  AcraMemoryState,
+  AcraSessionResult,
+  AutonomousKnowledgeTrace,
+} from '../engine/acra/types';
 
 interface TasksDashboardProps {
   state: KozaMemoryState;
@@ -99,7 +103,13 @@ interface TasksDashboardProps {
   onToggleVoice: () => void;
   acraMemory: AcraMemoryState;
   acraSessions: AcraSessionResult[];
+  knowledgeTraces: AutonomousKnowledgeTrace[];
+  acraRunning: boolean;
   onRunAcra: (input: string, selectedAgentIds?: string[]) => void;
+  onRunAutonomousAcra: (
+    input: string,
+    options?: {selectedAgentIds?: string[]; forceResearch?: boolean},
+  ) => Promise<void>;
   onResetAcraMemory: () => void;
 }
 
@@ -325,7 +335,10 @@ export function TasksDashboard(props: TasksDashboardProps) {
         <AcraBasliderConsole
           memory={props.acraMemory}
           sessions={props.acraSessions}
+          knowledgeTraces={props.knowledgeTraces}
+          running={props.acraRunning}
           onRunAcra={props.onRunAcra}
+          onRunAutonomousAcra={props.onRunAutonomousAcra}
           onResetAcraMemory={props.onResetAcraMemory}
         />
       ) : mode === 'hierarchy' ? (

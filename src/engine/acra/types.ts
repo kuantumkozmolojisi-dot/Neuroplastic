@@ -240,3 +240,89 @@ export interface AcraSessionResult {
   durationMs: number;
   memoryAfter: AcraMemoryState;
 }
+
+export interface AcraIgnoranceReport {
+  isUnknown: boolean;
+  targetTopic: string;
+  targetConceptKey: string;
+  honestStatement: string;
+  whyUnknown: string[];
+  missingForAgentId: string;
+  missingForAgentName: string;
+}
+
+export type KnowledgeCategory =
+  | 'tanim_kavram'
+  | 'mantik_kural'
+  | 'nicel_veri'
+  | 'dil_yapi'
+  | 'kod_algoritma'
+  | 'sistem_strateji';
+
+export interface DepotKnowledgePacket {
+  id: string;
+  category: KnowledgeCategory;
+  rawText: string;
+  sourceTitle: string;
+  sourceUrl: string;
+  credibilityScore: number;
+  assignedAgentId: string;
+  assignedAgentName: string;
+  expectedAgentId: string;
+  extractedPropositions: AcraProposition[];
+  extractedRules: AcraRule[];
+  routingReason: string;
+}
+
+export interface VerifiedDeliveryRecord {
+  packetId: string;
+  agentId: string;
+  agentName: string;
+  category: KnowledgeCategory;
+  contentStatus: 'dogrulandi' | 'reddedildi';
+  routingStatus: 'dogru_rota' | 'yeniden_yonlendirildi' | 'rota_hatasi';
+  deliveryReceipt: 'teslim_alindi' | 'iade_edildi';
+  verificationNote: string;
+  summaryText: string;
+  sourceTitle: string;
+  sourceUrl: string;
+}
+
+export interface DepotManifest {
+  depotAgentName: string;
+  verifierAgentName: string;
+  totalPacketsExtracted: number;
+  deliveredCount: number;
+  rejectedCount: number;
+  reroutedCount: number;
+  packets: DepotKnowledgePacket[];
+  verifications: VerifiedDeliveryRecord[];
+  crossSourceWarnings: string[];
+}
+
+export interface AutonomousKnowledgeTrace {
+  triggeredResearch: boolean;
+  phase: 'yerelden_bilindi' | 'bilinmeyen_arastirildi' | 'dogrudan_arastirildi' | 'kaynak_bulunamadi';
+  ignoranceReport: AcraIgnoranceReport | null;
+  sourcesFound: Array<{
+    title: string;
+    url: string;
+    adapter: string;
+    credibilityScore: number;
+    excerpt: string;
+  }>;
+  depotManifest: DepotManifest | null;
+  deliveredToAgentId: string | null;
+  deliveredToAgentName: string | null;
+  synthesizedKnowledgeAnswer: string;
+  pipelineSteps: Array<{
+    step: number;
+    actor: string;
+    title: string;
+    detail: string;
+    status: 'tamamlandi' | 'uyari' | 'hata';
+  }>;
+  initialSession: AcraSessionResult;
+  finalSession: AcraSessionResult;
+}
+

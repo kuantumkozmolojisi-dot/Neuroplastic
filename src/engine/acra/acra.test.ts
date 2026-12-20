@@ -1,6 +1,11 @@
 import {describe, expect, it} from 'vitest';
 import {createInitialAcraMemory} from './acraMemory';
 import {runBasliderAcra} from './basliderCore';
+import {
+  runAutonomousKnowledgePipeline,
+  runDepotIntakeRouter,
+  verifyDepotDispatchesAndDeliver,
+} from './acraKnowledgePipeline';
 
 describe('BAŞLİDER ACRA 1.0 — Otonom Bilişsel Çekirdek ve Doğrulama Testleri', () => {
   it('1. Daha önce açıkça verilmemiş bir sonucu bağımsız tümdengelimle üretir (ilk sürüm tamamlanma kriteri)', () => {
@@ -156,5 +161,152 @@ describe('BAŞLİDER ACRA 1.0 — Otonom Bilişsel Çekirdek ve Doğrulama Testl
     expect(mathSpec!.findings.some((f) => f.includes('200'))).toBe(true);
     expect(pySpec).toBeDefined();
     expect(pySpec!.summary.toLowerCase()).toContain('bfs');
+  });
+
+  it('12. "Elma nedir?" sorusunda önce dürüstçe bilmediğini bildirir, araştırır, Depo + Çift Doğrulama ile ajana teslim eder ve 2. soruda Semantik Bellekten anında yanıtlar', async () => {
+    const mem0 = createInitialAcraMemory();
+    let webCallCount = 0;
+
+    const searchExecutor = async () => {
+      webCallCount += 1;
+      return {
+        sources: [
+          {
+            id: 'src-wiki-elma',
+            title: 'Elma — Vikipedi',
+            url: 'https://tr.wikipedia.org/wiki/Elma',
+            adapter: 'wikipedia_tr' as const,
+            kind: 'ansiklopedi' as const,
+            credibilityScore: 90,
+            credibilityNote: 'Ansiklopedi (doğrulandı)',
+            retrievedAt: Date.now(),
+            outdated: false,
+            excerpt:
+              'Elma gülgiller familyasından yenilebilir bir meyve ağacı türüdür. 100 gram elma yaklaşık 52 kcal enerji içerir. Etimoloji ve sözcük kökeni bakımından Eski Türkçeden günümüze ulaşmıştır.',
+          },
+        ],
+        errors: [] as string[],
+      };
+    };
+
+    const trace1 = await runAutonomousKnowledgePipeline('Elma nedir?', mem0, {searchExecutor});
+
+    expect(webCallCount).toBe(1);
+    expect(trace1.triggeredResearch).toBe(true);
+    expect(trace1.phase).toBe('bilinmeyen_arastirildi');
+    expect(trace1.ignoranceReport).not.toBeNull();
+    expect(trace1.ignoranceReport!.honestStatement.toLowerCase()).toContain('bilmiyorum');
+    expect(trace1.ignoranceReport!.whyUnknown.length).toBeGreaterThanOrEqual(2);
+    expect(trace1.ignoranceReport!.missingForAgentId).toBe('acra-uzman-anlam');
+
+    // Depo must split definitional (Anlam), calorie/weight (Matematik), and etymology (Dil Bilgisi)
+    expect(trace1.depotManifest).not.toBeNull();
+    const routedAgents = new Set(trace1.depotManifest!.verifications.map((v) => v.agentId));
+    expect(routedAgents.has('acra-uzman-anlam')).toBe(true);
+    expect(routedAgents.has('acra-uzman-matematik')).toBe(true);
+    expect(routedAgents.has('acra-uzman-dilbilgisi')).toBe(true);
+    expect(trace1.depotManifest!.deliveredCount).toBe(3);
+    expect(
+      trace1.depotManifest!.verifications.every((v) => v.deliveryReceipt === 'teslim_alindi'),
+    ).toBe(true);
+
+    // Ask the exact same question a second time using learned semantic memory
+    const trace2 = await runAutonomousKnowledgePipeline('Elma nedir?', trace1.finalSession.memoryAfter, {
+      searchExecutor,
+    });
+    expect(webCallCount).toBe(1);
+    expect(trace2.triggeredResearch).toBe(false);
+    expect(trace2.phase).toBe('yerelden_bilindi');
+    expect(trace2.ignoranceReport).toBeNull();
+    expect(trace2.synthesizedKnowledgeAnswer.toLowerCase()).toContain('elma');
+  });
+
+  it('13. Doğrulama & Teslimat Denetçisi hatalı yönlendirilen paketi onarır, çelişkili veya düşük kaliteli bilgiyi Semantik Belleğe sokmadan iade eder', () => {
+    const turn1 = runBasliderAcra('Bakır bir metaldir. Bakır iletkendir.', createInitialAcraMemory());
+
+    const rawManifest = runDepotIntakeRouter(
+      'Bakır',
+      [
+        {
+          id: 'src-trusted',
+          title: 'Fizik Ansiklopedisi',
+          url: 'https://tr.wikipedia.org/wiki/Bakir',
+          adapter: 'wikipedia_tr',
+          kind: 'ansiklopedi',
+          credibilityScore: 92,
+          credibilityNote: 'Ansiklopedi',
+          retrievedAt: Date.now(),
+          outdated: false,
+          excerpt: 'Python kodu yazarken bakır veri akışı değil iletken kablo kullanılır.',
+        },
+        {
+          id: 'src-contradict',
+          title: 'Hatalı Blog',
+          url: 'https://example.com/bad-fact',
+          adapter: 'wikipedia_en',
+          kind: 'kullanici_notu',
+          credibilityScore: 80,
+          credibilityNote: 'Web kaynağı',
+          retrievedAt: Date.now(),
+          outdated: false,
+          excerpt: 'Bakır iletken değildir.',
+        },
+        {
+          id: 'src-lowcred',
+          title: 'Düşük Güven',
+          url: 'https://example.com/spam',
+          adapter: 'crossref',
+          kind: 'kullanici_notu',
+          credibilityScore: 20,
+          credibilityNote: 'Düşük güvenilirlik',
+          retrievedAt: Date.now(),
+          outdated: true,
+          excerpt: 'Bakır uzaydan düşen gizemli bir gaz kütlesidir.',
+        },
+      ],
+      {simulateMisrouteFirstPacket: true},
+    );
+
+    const {verifiedManifest, nextMemory} = verifyDepotDispatchesAndDeliver(
+      rawManifest,
+      turn1.memoryAfter,
+    );
+
+    expect(verifiedManifest.reroutedCount).toBeGreaterThanOrEqual(1);
+    expect(verifiedManifest.rejectedCount).toBe(2);
+    expect(verifiedManifest.deliveredCount).toBe(1);
+    expect(
+      verifiedManifest.verifications.some((v) => v.routingStatus === 'yeniden_yonlendirildi'),
+    ).toBe(true);
+    expect(
+      verifiedManifest.verifications.filter((v) => v.deliveryReceipt === 'iade_edildi').length,
+    ).toBe(2);
+    // Semantic memory must remain unpolluted by the contradicting/low-credibility claims
+    expect(nextMemory.semantic.facts.some((f) => f.object.includes('gaz kutlesidir'))).toBe(false);
+    expect(
+      nextMemory.semantic.facts.some((f) => f.subject === 'bakir' && f.polarity === -1),
+    ).toBe(false);
+  });
+
+  it('14. Çoklu gözlem içeren abdüktif tanı sorusunu dış aramaya düşürmeden doğrudan Başlider ile çözer', async () => {
+    const mem0 = createInitialAcraMemory();
+    let webCalled = false;
+
+    const trace = await runAutonomousKnowledgePipeline(
+      'Zemin ıslak, elektrik kesildi ve sunucu yavaşladı. Ne olmuş olabilir?',
+      mem0,
+      {
+        searchExecutor: async () => {
+          webCalled = true;
+          return {sources: [], errors: []};
+        },
+      },
+    );
+
+    expect(webCalled).toBe(false);
+    expect(trace.triggeredResearch).toBe(false);
+    expect(trace.phase).toBe('yerelden_bilindi');
+    expect(trace.finalSession.inferences.some((i) => i.mode === 'abduksiyon')).toBe(true);
+    expect(trace.finalSession.hypotheses.length).toBeGreaterThanOrEqual(1);
   });
 });

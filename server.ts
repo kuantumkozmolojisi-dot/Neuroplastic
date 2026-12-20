@@ -6,6 +6,7 @@ import {isAllowlistedResearchUrl, sanitizeExternalText} from './src/engine/secur
 import {createInitialState} from './src/engine/kozaEngine.ts';
 import {orchestrateTaskStep, getNextRunnableTask, planMultiDomainGoals} from './src/engine/agentOrchestrator.ts';
 import {createResearchTask} from './src/engine/researchAgent.ts';
+import {runMultiSourceWebSearch} from './src/engine/webSearchAdapters.ts';
 import type {AgentRoleId, KnowledgeDomainId} from './src/engine/types.ts';
 import {
   isGeminiServerConfigured,
@@ -219,6 +220,23 @@ async function createApp() {
     const id = String(req.params.id || '');
     serverState.researchTasks = (serverState.researchTasks || []).filter((t) => t.id !== id);
     res.json({ok: true});
+  });
+
+  app.get('/api/agent/search', async (req, res) => {
+    const q = typeof req.query.q === 'string' ? req.query.q.trim().slice(0, 140) : '';
+    if (q.length < 2) {
+      res.status(400).json({error: 'Geçerli bir arama sorgusu gerekli.'});
+      return;
+    }
+    try {
+      const out = await runMultiSourceWebSearch(q, ['wikipedia_tr', 'wikipedia_en', 'openalex', 'crossref']);
+      res.json(out);
+    } catch (err) {
+      res.status(502).json({
+        sources: [],
+        errors: [err instanceof Error ? err.message : 'Web arama hatası'],
+      });
+    }
   });
 
   // Strict allowlisted academic/encyclopedia fetch proxy (blocks private IPs & arbitrary hosts)
