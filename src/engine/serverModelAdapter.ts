@@ -1,3 +1,8 @@
+interface OpenAICompatibleResponse {
+  choices?: Array<{message?: {content?: string}}>;
+  model?: string;
+}
+
 export interface ServerModelResult {
   available: boolean;
   content?: string;
@@ -63,7 +68,7 @@ export async function requestResearchSynthesis(input: {
       signal: AbortSignal.timeout(30_000),
     });
     if (!response.ok) return {available: true, model, error: `Model HTTP ${response.status}`};
-    const data = await response.json() as {choices?: Array<{message?: {content?: string}}> ; model?: string};
+    const data = await response.json() as OpenAICompatibleResponse;
     const content = data.choices?.[0]?.message?.content?.trim();
     if (!content) return {available: true, model, error: 'Model boş yanıt döndürdü.'};
     return {available: true, model: data.model || model, content: content.slice(0, 9000)};
