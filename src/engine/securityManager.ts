@@ -89,7 +89,7 @@ export function getTodayDateKey(): string {
 export function canPerformWebQuery(state: KozaMemoryState): {allowed: boolean; remaining: number} {
   const cfg = state.modelConfig || {
     activeAdapter: 'yerel_hibrit' as const,
-    maxDailyWebQueries: 60,
+    maxDailyWebQueries: 500,
     usedWebQueriesToday: 0,
     lastQueryDate: getTodayDateKey(),
     allowAutonomousWebSearch: true,
@@ -105,7 +105,7 @@ export function consumeWebQueryQuota(state: KozaMemoryState, count: number = 1):
   if (!state.modelConfig) {
     state.modelConfig = {
       activeAdapter: 'yerel_hibrit',
-      maxDailyWebQueries: 60,
+      maxDailyWebQueries: 500,
       usedWebQueriesToday: 0,
       lastQueryDate: today,
       allowAutonomousWebSearch: true,

@@ -35,7 +35,7 @@ export const MODEL_ADAPTERS: AdapterDescriptor[] = [
 export function createDefaultModelConfig(): ModelAdapterConfig {
   return {
     activeAdapter: 'yerel_hibrit',
-    maxDailyWebQueries: 60,
+    maxDailyWebQueries: 500,
     usedWebQueriesToday: 0,
     lastQueryDate: getTodayDateKey(),
     allowAutonomousWebSearch: true,
@@ -78,7 +78,7 @@ export async function checkBackendStatus(): Promise<BackendHealthStatus> {
       geminiConfigured: Boolean(data.geminiConfigured),
       modelLabel: data.modelLabel || 'Yapılandırılmadı (Yerel Hibrit)',
       dailyQueriesUsed: Number(data.dailyQueriesUsed || 0),
-      dailyQueryLimit: Number(data.dailyQueryLimit || 60),
+      dailyQueryLimit: Number(data.dailyQueryLimit || 500),
       serverTaskCount: Number(data.serverTaskCount || 0),
     };
   } catch {
@@ -89,7 +89,7 @@ export async function checkBackendStatus(): Promise<BackendHealthStatus> {
       geminiConfigured: false,
       modelLabel: 'Harici model bağlı değil (Statik/Tarayıcı modu)',
       dailyQueriesUsed: 0,
-      dailyQueryLimit: 60,
+      dailyQueryLimit: 500,
       serverTaskCount: 0,
     };
   }

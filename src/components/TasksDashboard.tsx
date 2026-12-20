@@ -34,7 +34,12 @@ import {
 import {BackendHealthStatus} from '../engine/modelAdapter';
 import {canPerformWebQuery} from '../engine/securityManager';
 import type {AutomationRule} from '../services/repository';
-import type {HierarchyExecutionReport, MicroBrainAgent, MicroSkillId} from '../engine/microBrainHierarchy';
+import type {
+  HierarchyExecutionReport,
+  HierarchyTaskMode,
+  MicroBrainAgent,
+  MicroSkillId,
+} from '../engine/microBrainHierarchy';
 import {AutomationPanel} from './AutomationPanel';
 import {MicroBrainCommandConsole} from './MicroBrainCommandConsole';
 import {ChatView} from './ChatView';
@@ -67,7 +72,11 @@ interface TasksDashboardProps {
   onDeleteAutomationRule: (ruleId: string) => void;
   customMicroAgents: MicroBrainAgent[];
   hierarchyReports: HierarchyExecutionReport[];
-  onRunHierarchy: (input: string, selectedWorkerIds?: string[]) => void;
+  onRunHierarchy: (
+    input: string,
+    selectedWorkerIds?: string[],
+    mode?: HierarchyTaskMode,
+  ) => void;
   onSpawnMicroAgent: (params: {
     name: string;
     specialty: string;
@@ -75,6 +84,7 @@ interface TasksDashboardProps {
     skills: MicroSkillId[];
   }) => void;
   onDeleteMicroAgent: (agentId: string) => void;
+  onUpdateQuota?: (nextLimit: number) => void;
   onOpenResults: () => void;
   onOpenMind: () => void;
   // ChatView props
@@ -151,6 +161,7 @@ export function TasksDashboard(props: TasksDashboardProps) {
     'wikipedia_en',
   ]);
   const [expandedTaskId, setExpandedTaskId] = useState<string | null>(null);
+  const [showAutomation, setShowAutomation] = useState(false);
   const [taskFilter, setTaskFilter] = useState<'active' | 'all' | 'done' | 'error'>('all');
 
   const tasks = state.researchTasks || [];
@@ -159,6 +170,7 @@ export function TasksDashboard(props: TasksDashboardProps) {
   const completedTasks = tasks.filter((t) => t.status === 'tamamlandi');
   const failedTasks = tasks.filter((t) => t.status === 'hata');
   const quota = canPerformWebQuery(state);
+  const currentLimit = state.modelConfig?.maxDailyWebQueries ?? 500;
 
   const dailyGoal = state.modelConfig?.dailyResearchGoal ?? 3;
   const weeklyGoal = state.modelConfig?.weeklyResearchGoal ?? 12;
@@ -262,17 +274,27 @@ export function TasksDashboard(props: TasksDashboardProps) {
           </button>
         </div>
 
-        <div className="flex items-center gap-2 text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
+        <div className="flex flex-wrap items-center gap-2 text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
           <span>
-            Kota: {state.modelConfig?.usedWebQueriesToday ?? 0}/{state.modelConfig?.maxDailyWebQueries ?? 60} (kalan {quota.remaining})
+            Kota: {state.modelConfig?.usedWebQueriesToday ?? 0}/{currentLimit} (kalan {quota.remaining})
           </span>
-          <span>·</span>
+          {props.onUpdateQuota && currentLimit < 2000 && (
+            <button
+              type="button"
+              onClick={() => props.onUpdateQuota?.(Math.min(2000, currentLimit + 500))}
+              className="px-1.5 py-0.5 rounded border border-slate-300 dark:border-slate-700 text-[11px] text-slate-700 dark:text-slate-200 hover:border-[#E8A849] cursor-pointer"
+              title="Günlük web kotasını +500 artır"
+            >
+              +500 Artır
+            </button>
+          )}
+          <span aria-hidden="true">·</span>
           <button
             type="button"
             onClick={props.onOpenResults}
             className="text-[#D9822B] dark:text-[#E8A849] hover:underline cursor-pointer"
           >
-            Sonuçları gör
+            Sonuçlar
           </button>
         </div>
       </div>
@@ -299,131 +321,100 @@ export function TasksDashboard(props: TasksDashboardProps) {
         />
       ) : (
         <>
-          {/* 6 Live Operational Status Cards */}
-          <section className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#10151E] p-4">
-              <div className="text-[11px] font-mono uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                Şu anda ne araştırıyor?
+          {/* Clean Unified 4-Column Executive Telemetry Bar */}
+          <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#10151E] overflow-hidden">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-slate-200/80 dark:divide-slate-800/80">
+              <div className="p-4">
+                <div className="text-xs text-slate-500 dark:text-slate-400">Aktif Araştırma</div>
+                <div className="mt-1 text-sm font-semibold text-slate-900 dark:text-white truncate">
+                  {runningTask
+                    ? runningTask.topic
+                    : nextTask
+                      ? `Hazır: ${nextTask.topic}`
+                      : 'Aktif görev yok'}
+                </div>
+                <div className="mt-1 text-xs text-slate-500 dark:text-slate-400 truncate">
+                  {runningTask
+                    ? '10 adımlı araştırma yürütülüyor'
+                    : nextTask
+                      ? `${nextTask.completedSubtopics.length}/${nextTask.subtopics.length} alt başlık tamamlandı`
+                      : 'Yeni konu ekleyin veya 10 hedef planlayın'}
+                </div>
               </div>
-              <div className="mt-1.5 text-sm font-semibold text-slate-900 dark:text-white truncate">
-                {runningTask
-                  ? runningTask.topic
-                  : nextTask
-                    ? `Hazır: ${nextTask.topic}`
-                    : 'Aktif görev yok'}
+
+              <div className="p-4">
+                <div className="text-xs text-slate-500 dark:text-slate-400">Etkin Ajan</div>
+                <div className="mt-1 flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white">
+                  {state.activeAgent ? (
+                    <Loader2 className="w-4 h-4 text-[#38BDF8] animate-spin shrink-0" />
+                  ) : (
+                    <Cpu className="w-4 h-4 text-[#E8A849] shrink-0" />
+                  )}
+                  <span className="truncate">{activeAgentLabel}</span>
+                </div>
+                <div className="mt-1 text-xs text-slate-500 dark:text-slate-400 truncate">
+                  {latestRun ? `${latestRun.outcome} · ${formatRelativeTime(latestRun.timestamp)}` : 'Beklemede'}
+                </div>
               </div>
-              <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                {runningTask
-                  ? '10 adımlı araştırma yürütülüyor'
-                  : nextTask
-                    ? `${nextTask.completedSubtopics.length}/${nextTask.subtopics.length} alt başlık tamamlandı`
-                    : 'Yeni konu ekleyin veya 10 hedef planlayın'}
+
+              <div className="p-4">
+                <div className="text-xs text-slate-500 dark:text-slate-400">Hedefler & Başarı</div>
+                <div className="mt-1 font-mono tabular-nums text-base font-semibold text-slate-900 dark:text-white">
+                  {doneToday}/{dailyGoal} bugün · {doneWeek}/{weeklyGoal} hafta
+                </div>
+                <div className="mt-1 text-xs font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
+                  {evolution.verifiedFactsCount} bağ · %{evolution.verifiedAccuracy} doğruluk
+                </div>
+              </div>
+
+              <div className="p-4">
+                <div className="text-xs text-slate-500 dark:text-slate-400">Kalite & Hata Durumu</div>
+                <div className="mt-1 font-mono tabular-nums text-base font-semibold text-slate-900 dark:text-white">
+                  <span className={failedTasks.length > 0 ? 'text-rose-500' : ''}>{failedTasks.length} hata</span>
+                  <span className="mx-1.5 text-slate-300 dark:text-slate-700">·</span>
+                  <span className={evolution.unresolvedConflicts > 0 ? 'text-amber-500' : ''}>
+                    {evolution.unresolvedConflicts} çelişki
+                  </span>
+                </div>
+                <div className="mt-1 text-xs text-slate-500 dark:text-slate-400 truncate">
+                  {latestReport
+                    ? `Son Brier hatası: ${latestReport.measuredErrorRate}`
+                    : `${completedTasks.length}/${tasks.length} görev tamamlandı`}
+                </div>
               </div>
             </div>
 
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#10151E] p-4">
-              <div className="text-[11px] font-mono uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                Hangi ajan çalışıyor?
-              </div>
-              <div className="mt-1.5 flex items-center gap-2 text-sm font-semibold text-slate-900 dark:text-white">
-                {state.activeAgent ? (
-                  <Loader2 className="w-4 h-4 text-[#38BDF8] animate-spin shrink-0" />
-                ) : (
-                  <Cpu className="w-4 h-4 text-[#E8A849] shrink-0" />
-                )}
-                <span className="truncate">{activeAgentLabel}</span>
-              </div>
-              <div className="mt-1 text-xs text-slate-500 dark:text-slate-400 truncate">
-                {latestRun ? `${latestRun.outcome} · ${formatRelativeTime(latestRun.timestamp)}` : 'Henüz ajan çalışmadı'}
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#10151E] p-4">
-              <div className="text-[11px] font-mono uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                Tamamlanan görev / hedef
-              </div>
-              <div className="mt-1.5 font-mono tabular-nums text-lg font-semibold text-slate-900 dark:text-white">
-                {doneToday}/{dailyGoal} <span className="text-xs font-normal text-slate-500">günlük</span>
-                <span className="mx-2 text-slate-300 dark:text-slate-700">·</span>
-                {doneWeek}/{weeklyGoal} <span className="text-xs font-normal text-slate-500">haftalık</span>
-              </div>
-              <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                Toplam {completedTasks.length} tamamlanan, {tasks.length} kayıtlı görev
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#10151E] p-4">
-              <div className="text-[11px] font-mono uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                Doğrulanan bilgi / test doğruluğu
-              </div>
-              <div className="mt-1.5 font-mono tabular-nums text-lg font-semibold text-emerald-600 dark:text-emerald-400">
-                {evolution.verifiedFactsCount} bağ · %{evolution.verifiedAccuracy}
-              </div>
-              <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                {latestReport
-                  ? `Brier hatası: ${latestReport.measuredErrorRate} (${latestReport.totalCount} soru)`
-                  : 'Henüz bağımsız test çalıştırılmadı'}
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#10151E] p-4">
-              <div className="text-[11px] font-mono uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                Başarısızlık / çelişki
-              </div>
-              <div className="mt-1.5 font-mono tabular-nums text-lg font-semibold text-slate-900 dark:text-white">
-                <span className={failedTasks.length > 0 ? 'text-rose-500' : ''}>{failedTasks.length} hata</span>
-                <span className="mx-2 text-slate-300 dark:text-slate-700">·</span>
-                <span className={evolution.unresolvedConflicts > 0 ? 'text-amber-500' : ''}>
-                  {evolution.unresolvedConflicts} çelişki
-                </span>
-              </div>
-              <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                Başarısız görevler yeniden denemeyle planlanır
-              </div>
-            </div>
-
-            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#10151E] p-4">
-              <div className="text-[11px] font-mono uppercase tracking-wider text-slate-500 dark:text-slate-400">
-                Sonraki hedef
-              </div>
-              <div className="mt-1.5 text-sm font-semibold text-slate-900 dark:text-white truncate">
-                {nextTask ? nextTask.topic : 'Kuyrukta bekleyen yok'}
-              </div>
-              <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                {nextTask
-                  ? `${DOMAIN_LABELS[nextTask.domain || 'biyoloji']} · Öncelik ${nextTask.priority}/5`
-                  : 'Merak ajanı yeni hedefler oluşturabilir'}
-              </div>
-            </div>
-          </section>
-
-          {/* Honest Runtime & Model Adapter Strip */}
-          <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#10151E] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
-            <div className="flex flex-wrap items-center gap-3 min-w-0">
-              <span className="inline-flex items-center gap-1.5 font-medium text-slate-800 dark:text-slate-200">
+            <div className="px-4 py-2.5 border-t border-slate-200/80 dark:border-slate-800/80 bg-slate-50/70 dark:bg-[#0B0F17] flex flex-wrap items-center justify-between gap-3 text-xs">
+              <div className="flex flex-wrap items-center gap-2.5 min-w-0 text-slate-600 dark:text-slate-400">
                 <Server
-                  className={`w-3.5 h-3.5 ${
+                  className={`w-3.5 h-3.5 shrink-0 ${
                     backendHealth.connected ? 'text-emerald-500' : 'text-amber-500'
                   }`}
                 />
-                {backendHealth.connected && backendHealth.backgroundWorkerActive
-                  ? 'Yerel Arka Plan Sunucusu Aktif (7/24 görev işçisi çalışıyor)'
-                  : 'Tarayıcı Modu (Statik barındırmada görevler yalnızca sekme açıkken yürütülür)'}
-              </span>
-              <span className="text-slate-300 dark:text-slate-700">|</span>
-              <span className="text-slate-600 dark:text-slate-400 truncate">
-                Model: <strong className="text-slate-800 dark:text-slate-200 font-medium">{backendHealth.modelLabel}</strong>
-              </span>
+                <span className="truncate">{backendHealth.modelLabel}</span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-4 shrink-0">
+                <label className="inline-flex items-center gap-2 cursor-pointer select-none text-slate-700 dark:text-slate-300">
+                  <input
+                    type="checkbox"
+                    checked={autoRunEnabled}
+                    onChange={props.onToggleAutoRun}
+                    className="accent-[#E8A849]"
+                  />
+                  <span>Sıradakini otomatik yürüt</span>
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setShowAutomation((v) => !v)}
+                  className="text-slate-700 dark:text-slate-300 hover:text-[#D9822B] dark:hover:text-[#E8A849] font-medium cursor-pointer"
+                >
+                  {showAutomation
+                    ? 'Otomasyonu Gizle'
+                    : `Otomasyon Kuralları (${props.automationRules.length})`}
+                </button>
+              </div>
             </div>
-            <label className="inline-flex items-center gap-2 cursor-pointer shrink-0 select-none text-slate-700 dark:text-slate-300">
-              <input
-                type="checkbox"
-                checked={autoRunEnabled}
-                onChange={props.onToggleAutoRun}
-                className="accent-[#E8A849]"
-              />
-              <span>Sekme açıkken sıradaki görevi otomatik yürüt</span>
-            </label>
           </section>
 
           {/* Goal Creator & Quick Orchestrator Controls */}
@@ -514,15 +505,17 @@ export function TasksDashboard(props: TasksDashboardProps) {
             </form>
           </section>
 
-          <AutomationPanel
-            rules={props.automationRules}
-            runningRuleId={props.runningRuleId}
-            geminiConfigured={Boolean(backendHealth.geminiConfigured)}
-            onCreateRule={props.onCreateAutomationRule}
-            onToggleRule={props.onToggleAutomationRule}
-            onRunRule={props.onRunAutomationRule}
-            onDeleteRule={props.onDeleteAutomationRule}
-          />
+          {showAutomation && (
+            <AutomationPanel
+              rules={props.automationRules}
+              runningRuleId={props.runningRuleId}
+              geminiConfigured={Boolean(backendHealth.geminiConfigured)}
+              onCreateRule={props.onCreateAutomationRule}
+              onToggleRule={props.onToggleAutomationRule}
+              onRunRule={props.onRunAutomationRule}
+              onDeleteRule={props.onDeleteAutomationRule}
+            />
+          )}
 
           {/* Task Queue & 10-Step Agent Pipeline Inspector */}
           <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">

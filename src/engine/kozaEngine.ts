@@ -207,7 +207,15 @@ export function normalizeLoadedState(parsed: Partial<KozaMemoryState>): KozaMemo
         ? parsed.grammarRules
         : base.grammarRules,
     modelConfig: parsed.modelConfig
-      ? {...createDefaultModelConfig(), ...parsed.modelConfig}
+      ? {
+          ...createDefaultModelConfig(),
+          ...parsed.modelConfig,
+          maxDailyWebQueries:
+            typeof parsed.modelConfig.maxDailyWebQueries === 'number' &&
+            parsed.modelConfig.maxDailyWebQueries > 60
+              ? parsed.modelConfig.maxDailyWebQueries
+              : 500,
+        }
       : createDefaultModelConfig(),
     eventLog: Array.isArray(parsed.eventLog) ? parsed.eventLog : [],
     activeAgent: null,

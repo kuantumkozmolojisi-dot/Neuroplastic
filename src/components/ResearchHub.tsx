@@ -76,7 +76,7 @@ export function ResearchHub({
     (a, b) => b.priority - a.priority || b.updatedAt - a.updatedAt,
   );
   const quota = canPerformWebQuery(state);
-  const maxQ = state.modelConfig?.maxDailyWebQueries ?? 60;
+  const maxQ = state.modelConfig?.maxDailyWebQueries ?? 500;
   const usedQ = maxQ - quota.remaining;
 
   const toggleAdapter = (id: WebAdapterId) => {

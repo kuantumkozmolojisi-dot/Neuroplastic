@@ -779,14 +779,15 @@ export function MindHub(props: MindHubProps) {
                 <input
                   type="number"
                   min={10}
-                  max={200}
-                  value={state.modelConfig?.maxDailyWebQueries ?? 60}
+                  max={2000}
+                  step={50}
+                  value={state.modelConfig?.maxDailyWebQueries ?? 500}
                   onChange={(e) =>
                     props.onUpdateModelConfig({
-                      maxDailyWebQueries: Math.max(10, Math.min(200, Number(e.target.value) || 60)),
+                      maxDailyWebQueries: Math.max(10, Math.min(2000, Number(e.target.value) || 500)),
                     })
                   }
-                  className="w-20 px-2 py-1 text-right font-mono rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0D121A]"
+                  className="w-24 px-2 py-1 text-right font-mono tabular-nums rounded border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0D121A]"
                 />
               </label>
             </div>

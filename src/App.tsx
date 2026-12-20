@@ -104,6 +104,7 @@ import {PWAInstallButton} from './components/PWAInstallButton';
 import {OfflineIndicator} from './components/OfflineIndicator';
 import {
   HierarchyExecutionReport,
+  HierarchyTaskMode,
   MicroBrainAgent,
   MicroSkillId,
   runPresidentForemanWorkers,
@@ -210,7 +211,7 @@ export default function App() {
     geminiConfigured: false,
     modelLabel: 'Harici model bağlı değil (Statik/Tarayıcı modu)',
     dailyQueriesUsed: 0,
-    dailyQueryLimit: 60,
+    dailyQueryLimit: 500,
     serverTaskCount: 0,
   });
   const [isDark, setIsDark] = useState<boolean>(() => {
@@ -819,12 +820,13 @@ export default function App() {
   }, [authUser]);
 
   const handleRunHierarchy = useCallback(
-    (input: string, selectedWorkerIds?: string[]) => {
+    (input: string, selectedWorkerIds?: string[], mode: HierarchyTaskMode = 'auto') => {
       const res = runPresidentForemanWorkers(
         stateRef.current,
         input,
         customMicroAgents,
         selectedWorkerIds,
+        mode,
       );
       stateRef.current = res.state;
       setState(res.state);
@@ -1221,6 +1223,11 @@ export default function App() {
             onRunHierarchy={handleRunHierarchy}
             onSpawnMicroAgent={handleSpawnMicroAgent}
             onDeleteMicroAgent={handleDeleteMicroAgent}
+            onUpdateQuota={(nextLimit) =>
+              handleUpdateModelConfig({
+                maxDailyWebQueries: Math.max(10, Math.min(2000, nextLimit)),
+              })
+            }
             onOpenResults={() => {
               setResultsSubTab('reports');
               setActiveTab('results');

@@ -3,6 +3,7 @@ import {
   computeEvolution,
   createBlankState,
   createInitialState,
+  normalizeLoadedState,
   processUserInput,
 } from './kozaEngine';
 import {
@@ -33,12 +34,16 @@ import {
   evaluateGrammarQuiz,
   evaluateVocabularyQuiz,
 } from './languageEngine';
-import {retrieveCitedContext} from './modelAdapter';
+import {createDefaultModelConfig, retrieveCitedContext} from './modelAdapter';
 import {
+  CHIEF_FOREMEN,
+  CORE_MICRO_AGENTS,
   evaluateSafeArithmetic,
+  FIELD_FOREMEN,
   runPresidentForemanWorkers,
   spawnCustomMicroAgent,
 } from './microBrainHierarchy';
+import {analyzeTurkishGrammarAZ} from './specialistBrains';
 
 export interface SelfTestResult {
   id: string;
@@ -610,6 +615,108 @@ export function runEngineSelfTests(): SelfTestResult[] {
     });
   } catch (err) {
     results.push({id: 't-custom-micro-agent', name: 'Özel küçük zeka işçisi', passed: false, detail: String(err)});
+  }
+
+  // Test 27: Quota limit raised from 60 to 500 by default and auto-upgraded on load
+  try {
+    const defCfg = createDefaultModelConfig();
+    const migrated = normalizeLoadedState({
+      modelConfig: {...defCfg, maxDailyWebQueries: 60},
+    });
+    const passed = defCfg.maxDailyWebQueries === 500 && migrated.modelConfig?.maxDailyWebQueries === 500;
+    results.push({
+      id: 't-quota-upgrade',
+      name: 'Yükseltilmiş günlük kota (500) ve eski kayıt geçişi',
+      passed,
+      detail: passed
+        ? 'Varsayılan günlük kota 500 olarak ayarlandı ve eski 60 limitli kayıtlar otomatik yükseltildi.'
+        : 'Kota yükseltmesi doğrulanamadı.',
+    });
+  } catch (err) {
+    results.push({id: 't-quota-upgrade', name: 'Kota yükseltme', passed: false, detail: String(err)});
+  }
+
+  // Test 28: 4-tier pyramid geometry (1 commander, 2 chiefs, 5 field foremen, 13+ specialists)
+  try {
+    const base = createInitialState();
+    const hardRes = runPresidentForemanWorkers(
+      base,
+      'Nöroplastisite tekrarla bağlantıları güçlendirir; (10 * 5) değerini doğrula.',
+      [],
+      undefined,
+      'hard_multi',
+    );
+    const passed =
+      CHIEF_FOREMEN.length === 2 &&
+      FIELD_FOREMEN.length === 5 &&
+      CORE_MICRO_AGENTS.length >= 13 &&
+      hardRes.report.pyramid.dispatchedChiefs.length >= 1 &&
+      hardRes.report.foreman.dispatchedWorkers >= 6;
+    results.push({
+      id: 't-pyramid-geometry',
+      name: '4 katmanlı piramit (1 Başkomutan · 2 Şef · 5 Usta Başı · 13+ İşçi)',
+      passed,
+      detail: passed
+        ? `2 Şef, 5 Usta Başı, ${CORE_MICRO_AGENTS.length} çekirdek işçi aktif; zor görevde ${hardRes.report.foreman.dispatchedWorkers} işçi çalıştı.`
+        : 'Piramit katman sayıları bekleneni karşılamadı.',
+    });
+  } catch (err) {
+    results.push({id: 't-pyramid-geometry', name: 'Piramit geometrisi', passed: false, detail: String(err)});
+  }
+
+  // Test 29: Full A-to-Z Turkish grammar analyzer (syllables, roots, suffixes, harmonies, sentence elements)
+  try {
+    const gr = analyzeTurkishGrammarAZ('Öğrencilerimiz kütüphanedeki kitapları dikkatle okuyor.');
+    const hasSyllables = gr.words.every((w) => w.syllables.length >= 1);
+    const kitap = gr.words.find((w) => w.word.toLowerCase().startsWith('kitap'));
+    const hasYuklem = gr.sentenceElements.some((el) => el.role === 'Yüklem');
+    const passed = Boolean(
+      gr.words.length >= 5 &&
+        hasSyllables &&
+        kitap &&
+        kitap.root === 'kitap' &&
+        hasYuklem,
+    );
+    results.push({
+      id: 't-turkish-az-grammar',
+      name: 'Türkçe A–Z dil bilgisi (hece, kök, ek, ünlü uyumu, öge) çözümleyicisi',
+      passed,
+      detail: passed
+        ? `${gr.words.length} sözcük hece/kök/eklerine ayrıldı ve ${gr.sentenceElements.length} cümle ögesi çıkarıldı.`
+        : 'Türkçe dil bilgisi çözümlemesi eksik kaldı.',
+    });
+  } catch (err) {
+    results.push({id: 't-turkish-az-grammar', name: 'Türkçe A-Z dil bilgisi', passed: false, detail: String(err)});
+  }
+
+  // Test 30: 5-stage collaborative Python engineering pipeline
+  try {
+    const base = createInitialState();
+    const res = runPresidentForemanWorkers(
+      base,
+      'Liste içindeki asal sayıları bulan Python fonksiyonu yaz.',
+      [],
+      undefined,
+      'python_5team',
+    );
+    const py = res.report.pythonReport;
+    const passed = Boolean(
+      py &&
+        py.stages.length === 5 &&
+        py.synthesizedCode.includes('def ') &&
+        py.generatedTests.includes('assert ') &&
+        res.report.pyramid.handoffs.length >= 4,
+    );
+    results.push({
+      id: 't-python-5team',
+      name: '5 işçili birbirini tamamlayan Python mühendislik takımı',
+      passed,
+      detail: passed
+        ? `5 Python işçisi sırayla devir yaparak çalışan kod ve ${py!.generatedTests.split('\n').length} satır test üretti.`
+        : 'Python 5’li işbirliği çıktısı eksik kaldı.',
+    });
+  } catch (err) {
+    results.push({id: 't-python-5team', name: 'Python 5-işçi takımı', passed: false, detail: String(err)});
   }
 
   return results;
