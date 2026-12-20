@@ -1,7 +1,7 @@
 import {detectCrossSourceContradictions} from '../researchAgent';
 import {foldTurkish, tokenizeRaw, TURKISH_STOPWORDS} from '../turkishNlp';
 import {WebSourceRecord} from '../types';
-import {runMultiSourceWebSearch} from '../webSearchAdapters';
+import {filterRelevantSources, runMultiSourceWebSearch} from '../webSearchAdapters';
 import {perceiveInput, normalizeEntityKey} from './acraPerception';
 import {runBasliderAcra} from './basliderCore';
 import {
@@ -681,7 +681,13 @@ export async function runAutonomousKnowledgePipeline(
   }
 
   const searchFn = options?.searchExecutor || defaultLiveWebSearch;
-  const searchResult = await searchFn(topic);
+  const fetchedSearchResult = await searchFn(topic);
+  // A second, independent relevance barrier protects the pipeline even when a custom
+  // adapter returns unrelated results. Unmatched material never reaches the depot.
+  const searchResult = {
+    sources: filterRelevantSources(topic, fetchedSearchResult.sources),
+    errors: fetchedSearchResult.errors,
+  };
 
   if (searchResult.sources.length === 0) {
     steps.push({

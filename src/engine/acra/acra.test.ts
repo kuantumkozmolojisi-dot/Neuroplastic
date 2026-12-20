@@ -591,4 +591,46 @@ describe('BAŞLİDER ACRA 1.0 — Otonom Bilişsel Çekirdek ve Doğrulama Testl
     expect(pusula?.findings.some((f) => f.includes('Tutarlılık Matrisi'))).toBe(true);
     expect(kirac?.findings.some((f) => f.includes('Ters Yanılgı Koruması'))).toBe(true);
   });
+
+  
+  it('24. Araştırma motoru konu dışı kaynakları uzmanlara teslim etmez', async () => {
+    const mem = createInitialAcraMemory();
+    const unrelatedSearch = async () => ({
+      sources: [
+        {
+          id: 'unrelated-sports',
+          title: 'Anadolu Üniversitesi Spor Bilimleri Fakültesi yarışması',
+          url: 'https://example.org/sports',
+          adapter: 'crossref' as const,
+          kind: 'akademik' as const,
+          credibilityScore: 90,
+          credibilityNote: 'Akademik kayıt',
+          retrievedAt: Date.now(),
+          outdated: false,
+          excerpt: '2013 yılında Eskişehir kentindeki spor salonunda düzenlenen yarışmaya yirmi dört ülke katılmıştır.',
+        },
+        {
+          id: 'unrelated-bio',
+          title: 'Biyokorsanlık ve uluslararası sözleşmeler',
+          url: 'https://example.org/biopiracy',
+          adapter: 'openalex' as const,
+          kind: 'akademik' as const,
+          credibilityScore: 88,
+          credibilityNote: 'Akademik kayıt',
+          retrievedAt: Date.now(),
+          outdated: false,
+          excerpt: 'Biyologlar ile sosyal bilimcilerin katkılarıyla biyokorsanlık kavramı yaygınlık kazanmıştır.',
+        },
+      ],
+      errors: [],
+    });
+
+    const trace = await runAutonomousKnowledgePipeline('Kuş nedir?', mem, {
+      searchExecutor: unrelatedSearch,
+    });
+
+    expect(trace.sourcesFound).toHaveLength(0);
+    expect(trace.depotManifest).toBeNull();
+    expect(trace.synthesizedKnowledgeAnswer).toContain('uydurma yanıt üretilmedi');
+  });
 });

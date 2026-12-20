@@ -421,46 +421,51 @@ export async function searchArxiv(query: string, limit = 2): Promise<WebSourceRe
 
 export type WebAdapterId = 'wikipedia_tr' | 'wikipedia_en' | 'openalex' | 'crossref' | 'arxiv';
 
-function computeTopicRelevance(query: string, source: WebSourceRecord): number {
+export function computeTopicRelevance(query: string, source: WebSourceRecord): number {
   const qFold = foldTurkish(query.trim());
   const qTokens = tokenizeRaw(query)
     .map((t) => foldTurkish(t))
     .filter((t) => t.length >= 2);
-  if (qTokens.length === 0) return 50;
+  if (qTokens.length === 0) return 0;
 
   const titleFold = foldTurkish(source.title);
   const excerptFold = foldTurkish(source.excerpt);
+  const titleMatches = qTokens.filter((t) => titleFold.includes(t)).length;
+  const excerptMatches = qTokens.filter((t) => excerptFold.includes(t)).length;
   let score = 0;
 
-  if (titleFold === qFold) score += 60;
-  else if (titleFold.startsWith(`${qFold} `)) score += 45;
-  else if (qTokens.every((t) => titleFold.includes(t))) score += 32;
+  if (titleFold === qFold) score = 100;
+  else if (titleFold.startsWith(`${qFold} `)) score = 88;
+  else if (qTokens.every((t) => titleFold.includes(t))) score = 76;
   else {
-    const titleMatches = qTokens.filter((t) => titleFold.includes(t)).length;
-    score += Math.round((titleMatches / qTokens.length) * 24);
+    score += Math.round((titleMatches / qTokens.length) * 54);
+    score += Math.round((excerptMatches / qTokens.length) * 28);
   }
 
-  // Detect uppercase acronym collision (e.g., querying Turkish "Elma" vs paper titled "ELMA: ...")
+  // Prevent short Turkish concepts from matching unrelated acronym papers.
   const trimmedQ = query.trim();
   if (trimmedQ.length >= 2 && trimmedQ.length <= 10 && !/^[A-ZÇĞİÖŞÜ0-9]+$/.test(trimmedQ)) {
-    const rawUpperHit = new RegExp(`\\b${trimmedQ.toUpperCase()}\\b`).test(source.title);
-    if (rawUpperHit && source.adapter !== 'wikipedia_tr') {
-      score -= 32;
-    }
+    const rawUpperHit = new RegExp(`\\\\b${trimmedQ.toUpperCase()}\\\\b`).test(source.title);
+    if (rawUpperHit && source.adapter !== 'wikipedia_tr' && titleMatches === 0) score -= 45;
   }
 
-  const excerptMatches = qTokens.filter((t) => excerptFold.includes(t)).length;
-  score += Math.round((excerptMatches / qTokens.length) * 22);
-
-  // Boost native Turkish encyclopedia matches when the query contains Turkish prose
-  if (source.adapter === 'wikipedia_tr') score += 22;
-
-  // Shallow bibliographic stub without an informative body extract loses relevance
-  if (source.depth === 'baslik_ozet' && source.excerpt.length < 140) {
-    score -= 12;
-  }
+  if (source.adapter === 'wikipedia_tr' && titleMatches > 0) score += 12;
+  if (titleMatches === 0) score = Math.min(score, 35);
+  if (source.depth === 'baslik_ozet' && source.excerpt.length < 140) score -= 10;
 
   return Math.max(0, Math.min(100, score));
+}
+
+export function filterRelevantSources(
+  query: string,
+  sources: WebSourceRecord[],
+  minimumRelevance = 40,
+): WebSourceRecord[] {
+  return sources
+    .map((source) => ({source, relevance: computeTopicRelevance(query, source)}))
+    .filter((item) => item.relevance >= minimumRelevance)
+    .sort((a, b) => b.relevance - a.relevance)
+    .map((item) => item.source);
 }
 
 export async function runMultiSourceWebSearch(
@@ -521,14 +526,15 @@ export async function runMultiSourceWebSearch(
     return {source: s, relevance, combined};
   });
 
-  const hasStrongMatch = scored.some((x) => x.relevance >= 55);
-  const filtered = hasStrongMatch
-    ? scored.filter((x) => x.relevance >= 26)
-    : scored;
-
-  const sources = filtered
+  // Fail closed: if no source is actually about the requested topic, return no sources.
+  const sources = scored
+    .filter((x) => x.relevance >= 40)
     .sort((a, b) => b.combined - a.combined)
     .map((x) => x.source);
+
+  if (sources.length === 0 && collected.length > 0) {
+    errors.push('Konu ile yeterli anlamsal eşleşme bulunamadı; alakasız kaynaklar elendi.');
+  }
 
   return {sources, errors};
 }

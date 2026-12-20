@@ -113,6 +113,20 @@ export function runMandatoryAnswerGatekeeper(params: {
       continue;
     }
 
+    // Fail closed on definitional answers: a fluent sentence about another subject
+    // is still wrong. Every substantive line must visibly stay anchored to the asked concept.
+    if (
+      isDef &&
+      focusTokens.length > 0 &&
+      !focusTokens.some((token) => foldLine.includes(token))
+    ) {
+      leakCount += 1;
+      rejectedFragments.push(
+        `Konu dışı yanıt satırı engellendi: "${trimmed.slice(0, 140)}"`,
+      );
+      continue;
+    }
+
     // Unwrap bullet prefix ("• ") or Cümle Kalıbı quotes to audit inner Turkish prose strictly
     const bulletMatch = trimmed.match(/^•\s+(.+)$/);
     const patternMatch = trimmed.match(/^(Öğrenilen Cümle Kalıbı\s*\([^)]+\):\s*)"([^"]+)"(.*)$/);
