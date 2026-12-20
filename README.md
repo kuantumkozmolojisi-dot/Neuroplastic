@@ -1,27 +1,34 @@
-# Koza
+# Koza 4.6 (development branch)
 
-Hiçbir dış API veya sunucu anahtarı kullanmadan tamamen tarayıcınızda çalışan, yazdığınız her kelimeden ve öğrettiğiniz ilişkilerden kendi kendine gelişen yerel bir zihin sistemi (PWA).
+Koza is a research and learning workspace with a browser UI and an optional Node.js research backend.
 
-## Özellikler
+## Runtime boundaries
 
-- **Sıfır dış API**: Tüm dil çözümleme, vektör hizalama, çağrışım ağı ve cümle üretimi cihazınızda çalışır.
-- **Türkçe ek ve yazım toleransı**: Kök bulma, Damerau-Levenshtein benzerliği ve karakter n-gram vektörleriyle yakın/hatalı yazılmış kelimeleri de algılar.
-- **Larvadan kelebeğe evrim**: Kavram sayısı, bağlantılar, kurallar, geri bildirimler ve öz-eğitim döngülerine göre Yumurta → Larva → Tırtıl → Koza → Kelebek evrelerinden geçer.
-- **Canlı Zihin Ağı**: Etkileşimli HTML5 Canvas üzerinde düğümleri inceleyin, sürükleyin ve doğrudan sinaptik bağ ekleyin.
-- **Öz-Eğitim Döngüsü**: Örtük bağ çıkarımı, vektör hizalama, budama ve içsel düşünce üretimi ile kendi kendine pekiştirme.
-- **PWA & Çevrimdışı Destek**: Ana ekrana yüklenebilir, internet olmadan da yerel bellekle çalışmaya devam eder.
-- **Yedekleme**: Hafızanızı JSON olarak dışa/içe aktarabilirsiniz.
+- GitHub Pages serves only the static frontend. It cannot run background agents or persist server-side tasks.
+- The Node.js backend runs the research worker and persists the shared Koza state in an atomic JSON file.
+- Set `KOZA_DATA_DIR` to a **persistent mounted volume** on the backend host. Ephemeral container filesystems do not provide restart durability.
+- The backend is designed for one active worker process per data directory. Do not run multiple replicas against the same JSON store.
+- The backend API requires `KOZA_API_TOKEN` outside local development. Configure exact allowed browser origins in `KOZA_ALLOWED_ORIGINS`.
+- `/api/health` reports backend status only; task and research routes require a Bearer token.
+- No paid model provider is activated by default. The local hybrid engine is clearly reported when no external model is configured.
 
-## GitHub Pages ile Yayına Alma
+## Backend setup
 
-1. Bu projeyi yeni bir GitHub deposuna (`main` dalına) gönderin.
-2. Deponuzda **Settings → Pages → Build and deployment → Source** bölümünü **GitHub Actions** olarak seçin.
-3. Dahili `.github/workflows/deploy.yml` iş akışı otomatik olarak çalışır ve uygulamayı `https://<kullanici-adi>.github.io/<depo-adi>/` adresinde canlıya alır.
+1. Install Node.js 22 or newer.
+2. Copy `.env.example` to `.env` and set a long random `KOZA_API_TOKEN`.
+3. Configure `KOZA_ALLOWED_ORIGINS` with the exact frontend origin.
+4. Mount persistent storage and set `KOZA_DATA_DIR` to that mount.
+5. Run `npm install`, `npm run lint`, `npm run test`, `npm run build`, then `npm start`.
 
-## Yerel Geliştirme
+Never commit `.env`, API tokens, or user memory data.
+
+## Development
 
 ```bash
 npm install
 npm run dev
-npm run build
 ```
+
+## CI
+
+GitHub Actions runs type checking, deterministic engine tests, backend persistence tests, and a production build. The Pages deployment workflow remains restricted to `main`; the Koza 4.6 branch is not published automatically.
