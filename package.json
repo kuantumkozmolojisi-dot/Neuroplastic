@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
     "lint": "tsc --noEmit",
-    "test": "tsx src/engine/runSelfTests.ts && vitest run"
+    "test": "tsx src/engine/runSelfTests.ts && vitest run",
+    "benchmark:agents": "tsx src/engine/acra/runAgentBenchmark.ts"
   },
   "dependencies": {
     "@google/genai": "^3.12.0",

@@ -1,0 +1,44 @@
+name: Koza Agent Benchmark
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/engine/acra/**'
+      - 'src/engine/specialistBrains.ts'
+      - 'src/engine/turkishNlp.ts'
+      - 'package.json'
+      - '.github/workflows/agent-benchmark.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: koza-agent-benchmark
+  cancel-in-progress: false
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install dependencies
+        run: npm install
+      - name: Type check
+        run: npm run lint
+      - name: Execute every agent against its domain benchmark
+        run: npm run benchmark:agents
+      - name: Upload machine-readable benchmark report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: koza-agent-benchmark-\${{ github.sha }}
+          path: artifacts/agent-benchmark.json
+          if-no-files-found: warn
+          retention-days: 30
