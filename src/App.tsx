@@ -374,6 +374,7 @@ export default function App() {
           ? {
               ...t,
               status: 'planlandi',
+              pausedByUser: false,
               errorMessage: undefined,
               nextRetryAt: undefined,
               updatedAt: Date.now(),
@@ -387,7 +388,7 @@ export default function App() {
     setState((prev) => ({
       ...prev,
       researchTasks: (prev.researchTasks || []).map((t) =>
-        t.id === taskId ? {...t, status: 'duraklatildi', updatedAt: Date.now()} : t,
+        t.id === taskId ? {...t, status: 'duraklatildi', pausedByUser: true, updatedAt: Date.now()} : t,
       ),
     }));
   }, []);
