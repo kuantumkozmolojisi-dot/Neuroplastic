@@ -210,6 +210,8 @@ export function normalizeLoadedState(parsed: Partial<KozaMemoryState>): KozaMemo
       ? {...createDefaultModelConfig(), ...parsed.modelConfig}
       : createDefaultModelConfig(),
     eventLog: Array.isArray(parsed.eventLog) ? parsed.eventLog : [],
+    activeAgent: null,
+    agentRunHistory: Array.isArray(parsed.agentRunHistory) ? parsed.agentRunHistory : [],
     recentPulses: [],
   };
 }
@@ -274,6 +276,8 @@ export function createBlankState(): KozaMemoryState {
     grammarRules: [],
     modelConfig: createDefaultModelConfig(),
     eventLog: [],
+    activeAgent: null,
+    agentRunHistory: [],
   };
 }
 
@@ -334,10 +338,12 @@ export function createInitialState(): KozaMemoryState {
         id: makeId('evt'),
         level: 'info',
         module: 'CoreEngine',
-        message: 'Koza 4.0 ortak 5 katmanlı hafıza ve yerel hibrit adaptör başlatıldı.',
+        message: 'Koza 4.5 Ana Ajan orkestratörü, ortak 5 katmanlı hafıza ve yerel hibrit adaptör başlatıldı.',
         timestamp: now,
       },
     ],
+    activeAgent: null,
+    agentRunHistory: [],
   };
 
   for (const line of getSeedCorpus()) {
@@ -1259,6 +1265,8 @@ function cloneState(state: KozaMemoryState): KozaMemoryState {
     })),
     modelConfig: state.modelConfig ? {...state.modelConfig} : createDefaultModelConfig(),
     eventLog: [...(state.eventLog || [])],
+    activeAgent: state.activeAgent ?? null,
+    agentRunHistory: [...(state.agentRunHistory || [])],
     recentPulses: [],
   };
 }

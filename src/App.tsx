@@ -1,9 +1,8 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
   Brain,
-  Compass,
-  FlaskConical,
-  Home,
+  FileCheck2,
+  ListChecks,
   Moon,
   Sun,
 } from 'lucide-react';
@@ -38,18 +37,25 @@ import {
   runBenchmarkEvaluation,
 } from './engine/labEngine';
 import {applySynapticPruning} from './engine/mindEngine';
+import {createResearchTask} from './engine/researchAgent';
 import {
-  createResearchTask,
-  executeResearchTaskStep,
-  planAutonomousTopics,
-} from './engine/researchAgent';
+  buildInitialPipeline,
+  getNextRunnableTask,
+  inferDomainForTopic,
+  orchestrateTaskStep,
+  planMultiDomainGoals,
+} from './engine/agentOrchestrator';
 import {WebAdapterId} from './engine/webSearchAdapters';
 import {
   createVocabularyEntry,
   evaluateGrammarQuiz,
   evaluateVocabularyQuiz,
 } from './engine/languageEngine';
-import {createDefaultModelConfig} from './engine/modelAdapter';
+import {
+  BackendHealthStatus,
+  checkBackendStatus,
+  createDefaultModelConfig,
+} from './engine/modelAdapter';
 import {appendEventLog} from './engine/securityManager';
 import {
   createMemorySnapshot,
@@ -69,19 +75,17 @@ import {
   SupportedLang,
   VocabularyEntry,
 } from './engine/types';
-import {HomeDashboard} from './components/HomeDashboard';
-import {LearningCenter, LearningCenterTab} from './components/LearningCenter';
-import {ResearchHub} from './components/ResearchHub';
+import {TasksDashboard} from './components/TasksDashboard';
+import {ResultsCenter, ResultsCenterTab} from './components/ResultsCenter';
 import {MindHub} from './components/MindHub';
 import {PWAInstallButton} from './components/PWAInstallButton';
 import {OfflineIndicator} from './components/OfflineIndicator';
 
-type TabId = 'home' | 'learn' | 'research' | 'mind';
+type TabId = 'tasks' | 'results' | 'mind';
 
 const NAV_ITEMS: Array<{id: TabId; label: string; icon: typeof Brain}> = [
-  {id: 'home', label: 'Ana Sayfa', icon: Home},
-  {id: 'learn', label: 'Öğrenme', icon: FlaskConical},
-  {id: 'research', label: 'Araştırma', icon: Compass},
+  {id: 'tasks', label: 'Görevler', icon: ListChecks},
+  {id: 'results', label: 'Sonuçlar', icon: FileCheck2},
   {id: 'mind', label: 'Zihin', icon: Brain},
 ];
 
@@ -105,10 +109,20 @@ function speakTurkish(text: string) {
 export default function App() {
   const [state, setState] = useState<KozaMemoryState>(() => loadState());
   const [snapshots, setSnapshots] = useState<MemorySnapshotMeta[]>([]);
-  const [activeTab, setActiveTab] = useState<TabId>('mind');
-  const [homeMode, setHomeMode] = useState<'overview' | 'chat'>('overview');
-  const [learningSubTab, setLearningSubTab] = useState<LearningCenterTab>('lab');
+  const [activeTab, setActiveTab] = useState<TabId>('tasks');
+  const [tasksMode, setTasksMode] = useState<'overview' | 'chat'>('overview');
+  const [resultsSubTab, setResultsSubTab] = useState<ResultsCenterTab>('reports');
   const [runningTaskId, setRunningTaskId] = useState<string | null>(null);
+  const [autoRunEnabled, setAutoRunEnabled] = useState<boolean>(false);
+  const [backendHealth, setBackendHealth] = useState<BackendHealthStatus>({
+    connected: false,
+    backgroundWorkerActive: false,
+    modelAvailable: false,
+    modelLabel: 'Harici model bağlı değil (Statik/Tarayıcı modu)',
+    dailyQueriesUsed: 0,
+    dailyQueryLimit: 60,
+    serverTaskCount: 0,
+  });
   const [isDark, setIsDark] = useState<boolean>(() => {
     try {
       const saved = localStorage.getItem('koza_theme');
@@ -146,6 +160,9 @@ export default function App() {
       setSnapshots(snaps);
       hydratedRef.current = true;
     })();
+    void checkBackendStatus().then((status) => {
+      if (!cancelled) setBackendHealth(status);
+    });
     return () => {
       cancelled = true;
     };
@@ -237,13 +254,14 @@ export default function App() {
   const handleNavigateCuriosity = useCallback(
     (item: CuriosityItem) => {
       if (item.actionType === 'lab') {
-        setLearningSubTab('lab');
-        setActiveTab('learn');
+        setResultsSubTab('lab');
+        setActiveTab('results');
       } else if (item.actionType === 'research') {
-        setActiveTab('research');
+        setTasksMode('overview');
+        setActiveTab('tasks');
       } else {
-        setHomeMode('chat');
-        setActiveTab('home');
+        setTasksMode('chat');
+        setActiveTab('tasks');
         if (item.suggestedPrompt) {
           handleSendMessage(item.suggestedPrompt);
         }
@@ -297,39 +315,73 @@ export default function App() {
     setState((prev) => deleteBenchmarkItem(prev, itemId));
   }, []);
 
-  // Koza 4.0 Autonomous Research handlers
+  // Koza 4.5 Autonomous Multi-Agent Research Orchestrator handlers
   const handleCreateResearchTask = useCallback((topic: string, adapters: WebAdapterId[]) => {
     lastActivityRef.current = Date.now();
     setState((prev) => {
       const task = createResearchTask(topic, 'kullanici', 4, adapters);
+      task.domain = inferDomainForTopic(topic);
+      task.pipelineSteps = buildInitialPipeline(topic);
+      task.attempts = 0;
+      task.maxRetries = prev.modelConfig?.maxRetriesPerTask ?? 3;
+      task.comprehensionDepth = 'yok';
       const next: KozaMemoryState = {
         ...prev,
         researchTasks: [task, ...(prev.researchTasks || [])],
         eventLog: [...(prev.eventLog || [])],
         updatedAt: Date.now(),
       };
-      appendEventLog(next, 'info', 'ResearchQueue', `"${topic}" araştırma görevi eklendi.`);
+      appendEventLog(next, 'info', 'AnaAjan', `"${topic}" araştırma görevi kuyruğa eklendi.`);
       return next;
     });
   }, []);
 
   const handlePlanAutonomous10 = useCallback(() => {
     lastActivityRef.current = Date.now();
-    setState((prev) => planAutonomousTopics(prev, 10).state);
+    setState((prev) => planMultiDomainGoals(prev, 10).state);
   }, []);
 
-  const handleRunResearchStep = useCallback(async (taskId: string) => {
+  const handleRunResearchStep = useCallback(
+    async (taskId: string) => {
+      if (runningTaskId) return;
+      lastActivityRef.current = Date.now();
+      setRunningTaskId(taskId);
+      setState((prev) => ({...prev, activeAgent: 'arastirma'}));
+      try {
+        const res = await orchestrateTaskStep(stateRef.current, taskId);
+        stateRef.current = res.state;
+        setState(res.state);
+      } finally {
+        setRunningTaskId(null);
+      }
+    },
+    [runningTaskId],
+  );
+
+  const handleRunNextRunnable = useCallback(() => {
     if (runningTaskId) return;
-    lastActivityRef.current = Date.now();
-    setRunningTaskId(taskId);
-    try {
-      const res = await executeResearchTaskStep(stateRef.current, taskId);
-      stateRef.current = res.state;
-      setState(res.state);
-    } finally {
-      setRunningTaskId(null);
+    const nextTask = getNextRunnableTask(stateRef.current);
+    if (nextTask) {
+      void handleRunResearchStep(nextTask.id);
     }
-  }, [runningTaskId]);
+  }, [handleRunResearchStep, runningTaskId]);
+
+  const handleRetryResearchTask = useCallback((taskId: string) => {
+    setState((prev) => ({
+      ...prev,
+      researchTasks: (prev.researchTasks || []).map((t) =>
+        t.id === taskId
+          ? {
+              ...t,
+              status: 'planlandi',
+              errorMessage: undefined,
+              nextRetryAt: undefined,
+              updatedAt: Date.now(),
+            }
+          : t,
+      ),
+    }));
+  }, []);
 
   const handlePauseResearchTask = useCallback((taskId: string) => {
     setState((prev) => ({
@@ -355,6 +407,18 @@ export default function App() {
       researchTasks: (prev.researchTasks || []).filter((t) => t.id !== taskId),
     }));
   }, []);
+
+  // Opt-in browser-open scheduler (honestly runs only while tab is open)
+  useEffect(() => {
+    if (!autoRunEnabled || runningTaskId) return;
+    const timer = window.setTimeout(() => {
+      const nextTask = getNextRunnableTask(stateRef.current);
+      if (nextTask) {
+        void handleRunResearchStep(nextTask.id);
+      }
+    }, 8_000);
+    return () => window.clearTimeout(timer);
+  }, [autoRunEnabled, runningTaskId, handleRunResearchStep, state.researchTasks]);
 
   // Koza 4.0 TR/EN Language handlers
   const handleAddVocabulary = useCallback(
@@ -575,7 +639,10 @@ export default function App() {
         <div className="max-w-[1400px] mx-auto h-full px-4 md:px-6 flex items-center justify-between gap-6">
           <button
             type="button"
-            onClick={() => setActiveTab('mind')}
+            onClick={() => {
+              setTasksMode('overview');
+              setActiveTab('tasks');
+            }}
             className="font-display text-xl font-semibold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0 cursor-pointer"
           >
             Koza
@@ -589,7 +656,7 @@ export default function App() {
                   key={item.id}
                   type="button"
                   onClick={() => {
-                    if (item.id === 'home') setHomeMode('overview');
+                    if (item.id === 'tasks') setTasksMode('overview');
                     setActiveTab(item.id);
                   }}
                   className={`relative py-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
@@ -618,29 +685,44 @@ export default function App() {
       </header>
 
       <main className="flex-1 max-w-[1400px] w-full mx-auto px-4 md:px-6 py-5 md:py-6 pb-24 md:pb-8 flex flex-col">
-        {activeTab === 'home' && (
-          <HomeDashboard
+        {activeTab === 'tasks' && (
+          <TasksDashboard
             state={state}
             evolution={evolution}
             isDark={isDark}
-            requestedMode={homeMode}
+            backendHealth={backendHealth}
+            runningTaskId={runningTaskId}
+            autoRunEnabled={autoRunEnabled}
+            requestedMode={tasksMode}
+            onToggleAutoRun={() => setAutoRunEnabled((v) => !v)}
+            onCreateTask={handleCreateResearchTask}
+            onPlanAutonomous10={handlePlanAutonomous10}
+            onRunTaskStep={handleRunResearchStep}
+            onRunNextRunnable={handleRunNextRunnable}
+            onPauseTask={handlePauseResearchTask}
+            onBoostPriority={handleBoostResearchPriority}
+            onRetryTask={handleRetryResearchTask}
+            onDeleteTask={handleDeleteResearchTask}
+            onOpenResults={() => {
+              setResultsSubTab('reports');
+              setActiveTab('results');
+            }}
+            onOpenMind={() => setActiveTab('mind')}
             onSendMessage={handleSendMessage}
             onFeedback={handleFeedback}
             onTriggerThought={handleTriggerThought}
             onRunQuickTrain={handleQuickTrain}
             onToggleAutonomous={handleToggleAutonomous}
             onToggleVoice={handleToggleVoice}
-            onNavigate={setActiveTab}
-            onPlanAutonomous10={handlePlanAutonomous10}
-            onRunQuickTest={handleRunBenchmark}
           />
         )}
 
-        {activeTab === 'learn' && (
-          <LearningCenter
+        {activeTab === 'results' && (
+          <ResultsCenter
             state={state}
             evolution={evolution}
-            requestedSubTab={learningSubTab}
+            requestedSubTab={resultsSubTab}
+            onOfflineAnalyze={handleRunResearch}
             onRunBenchmark={handleRunBenchmark}
             onScanContradictions={handleScanContradictions}
             onResolveContradiction={handleResolveContradiction}
@@ -652,20 +734,6 @@ export default function App() {
             onQuizVocabulary={handleQuizVocabulary}
             onQuizGrammar={handleQuizGrammar}
             onTriggerThought={handleTriggerThought}
-          />
-        )}
-
-        {activeTab === 'research' && (
-          <ResearchHub
-            state={state}
-            runningTaskId={runningTaskId}
-            onCreateTask={handleCreateResearchTask}
-            onPlanAutonomous10={handlePlanAutonomous10}
-            onRunTaskStep={handleRunResearchStep}
-            onPauseTask={handlePauseResearchTask}
-            onBoostPriority={handleBoostResearchPriority}
-            onDeleteTask={handleDeleteResearchTask}
-            onOfflineAnalyze={handleRunResearch}
           />
         )}
 
@@ -704,7 +772,7 @@ export default function App() {
 
       <footer className="hidden md:block border-t border-slate-200 dark:border-slate-800/80">
         <div className="max-w-[1400px] mx-auto px-6 py-3 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-          <span>Koza 4.0 · Yerel 5 katmanlı hafıza · API anahtarsız akademik araştırma</span>
+          <span>Koza 4.5 · Çok ajanlı orkestrasyon · Yerel 5 katmanlı hafıza · Anahtarsız açık araştırma</span>
           <button
             type="button"
             onClick={() => setIsDark((d) => !d)}
@@ -718,7 +786,7 @@ export default function App() {
 
       <nav
         aria-label="Ana gezinme"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-14 pb-safe border-t border-slate-200 dark:border-slate-800 bg-[#F6F8FB]/95 dark:bg-[#090C11]/95 grid grid-cols-4 items-center"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-14 pb-safe border-t border-slate-200 dark:border-slate-800 bg-[#F6F8FB]/95 dark:bg-[#090C11]/95 grid grid-cols-3 items-center"
       >
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
@@ -728,7 +796,7 @@ export default function App() {
               key={item.id}
               type="button"
               onClick={() => {
-                if (item.id === 'home') setHomeMode('overview');
+                if (item.id === 'tasks') setTasksMode('overview');
                 setActiveTab(item.id);
               }}
               className={`h-full flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors cursor-pointer ${

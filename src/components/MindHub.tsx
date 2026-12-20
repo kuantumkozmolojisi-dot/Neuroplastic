@@ -23,6 +23,7 @@ import {
   RelationType,
 } from '../engine/types';
 import {RELATION_LABELS, VERIFICATION_LABELS} from '../engine/kozaEngine';
+import {AGENT_LABEL} from '../engine/agentOrchestrator';
 import {computeCuriosityQueue, inferEdgePolarity} from '../engine/mindEngine';
 import {MODEL_ADAPTERS} from '../engine/modelAdapter';
 import {GraphFilter, NeuralButterflyCanvas} from './NeuralButterflyCanvas';
@@ -207,12 +208,16 @@ export function MindHub(props: MindHubProps) {
         <div className="pointer-events-none absolute top-4 left-4 right-4 flex flex-wrap items-baseline justify-between gap-2">
           <div>
             <h1 className="font-serif text-lg sm:text-xl font-semibold text-slate-900 dark:text-slate-100">
-              Dijital Zihin · {evolution.stageLabel}
+              Bilgi Ağı · {evolution.stageLabel}
             </h1>
             <div className="mt-0.5 text-xs font-mono tabular-nums text-slate-600 dark:text-slate-400">
               {Object.keys(state.concepts).length} nöron · {state.edges.length} sinaps · %
-              {evolution.verifiedAccuracy} test doğruluğu
+              {evolution.verifiedAccuracy} doğruluk
+              {state.activeAgent ? ` · Çalışan: ${AGENT_LABEL[state.activeAgent]}` : ''}
               {conflictCount > 0 ? ` · ${conflictCount} çelişki` : ''}
+            </div>
+            <div className="text-[10px] text-slate-500 dark:text-slate-400 mt-0.5">
+              Biyolojik sinir sisteminden esinlenen veri tabanlı bilgi ağı
             </div>
           </div>
           {statusNote && (
@@ -475,6 +480,12 @@ export function MindHub(props: MindHubProps) {
                         <div className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
                           {RELATION_LABELS[edge.relation]} · ağırlık %{Math.round(edge.weight * 100)} ·{' '}
                           {VERIFICATION_LABELS[edge.verificationStatus]}
+                          {edge.strengthHistory && edge.strengthHistory.length > 0
+                            ? ` · geçmiş: ${edge.strengthHistory
+                                .slice(-3)
+                                .map((h) => `%${Math.round(h.weight * 100)}`)
+                                .join(' → ')}`
+                            : ''}
                         </div>
                       </button>
                       <button

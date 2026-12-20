@@ -153,7 +153,8 @@ export async function searchOpenAlex(query: string, limit = 3): Promise<WebSourc
       doi: r.doi,
       publishedYear: r.publication_year,
       citationCount: r.cited_by_count,
-      excerpt: clean.slice(0, 560),
+      excerpt: clean.slice(0, 1200),
+      depth: clean.length >= 260 ? 'genis_metin' : 'baslik_ozet',
       credibilityScore: cred.score,
       credibilityNote: cred.note,
       retrievedAt: now,
@@ -217,7 +218,8 @@ export async function searchCrossref(query: string, limit = 2): Promise<WebSourc
       doi: it.DOI,
       publishedYear: year,
       citationCount: it['is-referenced-by-count'],
-      excerpt: clean.slice(0, 520),
+      excerpt: clean.slice(0, 1000),
+      depth: it.abstract && clean.length >= 220 ? 'genis_metin' : 'baslik_ozet',
       credibilityScore: cred.score,
       credibilityNote: cred.note,
       retrievedAt: now,
@@ -251,21 +253,37 @@ export async function searchWikipedia(
     let pubYear: number | undefined = hit.timestamp ? Number(hit.timestamp.slice(0, 4)) : undefined;
 
     try {
-      const sumRes = await fetchWithTimeout(
-        `https://${host}/api/rest_v1/page/summary/${encodeURIComponent(hit.title)}`,
-        6000,
-      );
-      if (sumRes.ok) {
-        const sumData = (await sumRes.json()) as {
-          extract?: string;
-          timestamp?: string;
-          content_urls?: {desktop?: {page?: string}};
+      // Request richer body extract (up to ~1400 chars) rather than only a 1-sentence intro
+      const richUrl = `https://${host}/w/api.php?action=query&prop=extracts|info&inprop=url&explaintext=1&exchars=1400&titles=${encodeURIComponent(hit.title)}&format=json&origin=*`;
+      const richRes = await fetchWithTimeout(richUrl, 7000);
+      if (richRes.ok) {
+        const richData = (await richRes.json()) as {
+          query?: {pages?: Record<string, {extract?: string; fullurl?: string}>};
         };
-        if (sumData.extract) excerptText = sumData.extract;
-        if (sumData.content_urls?.desktop?.page && isSafeExternalUrl(sumData.content_urls.desktop.page)) {
-          pageUrl = sumData.content_urls.desktop.page;
+        const pages = Object.values(richData.query?.pages || {});
+        if (pages[0]?.extract && pages[0].extract.length > excerptText.length) {
+          excerptText = pages[0].extract;
         }
-        if (sumData.timestamp) pubYear = Number(sumData.timestamp.slice(0, 4)) || pubYear;
+        if (pages[0]?.fullurl && isSafeExternalUrl(pages[0].fullurl)) {
+          pageUrl = pages[0].fullurl;
+        }
+      } else {
+        const sumRes = await fetchWithTimeout(
+          `https://${host}/api/rest_v1/page/summary/${encodeURIComponent(hit.title)}`,
+          6000,
+        );
+        if (sumRes.ok) {
+          const sumData = (await sumRes.json()) as {
+            extract?: string;
+            timestamp?: string;
+            content_urls?: {desktop?: {page?: string}};
+          };
+          if (sumData.extract) excerptText = sumData.extract;
+          if (sumData.content_urls?.desktop?.page && isSafeExternalUrl(sumData.content_urls.desktop.page)) {
+            pageUrl = sumData.content_urls.desktop.page;
+          }
+          if (sumData.timestamp) pubYear = Number(sumData.timestamp.slice(0, 4)) || pubYear;
+        }
       }
     } catch {
       // keep search snippet if summary endpoint fails
@@ -285,7 +303,8 @@ export async function searchWikipedia(
       url: pageUrl,
       venue: lang === 'tr' ? 'Vikipedi (Türkçe)' : 'Wikipedia (English)',
       publishedYear: pubYear,
-      excerpt: clean.slice(0, 560),
+      excerpt: clean.slice(0, 1200),
+      depth: clean.length >= 300 ? 'genis_metin' : 'baslik_ozet',
       credibilityScore: cred.score,
       credibilityNote: cred.note,
       retrievedAt: now,
@@ -296,7 +315,61 @@ export async function searchWikipedia(
   return out;
 }
 
-export type WebAdapterId = 'wikipedia_tr' | 'wikipedia_en' | 'openalex' | 'crossref';
+/**
+ * REAL Zero-Key Scientific Preprint Adapter: arXiv Atom API
+ * (Physics, Mathematics, CS, Biology, Astronomy)
+ */
+export async function searchArxiv(query: string, limit = 2): Promise<WebSourceRecord[]> {
+  const url = `https://export.arxiv.org/api/query?search_query=all:${encodeURIComponent(query)}&start=0&max_results=${limit}&sortBy=relevance&sortOrder=descending`;
+  const res = await fetchWithTimeout(url, 8500);
+  if (!res.ok) throw new Error(`arXiv HTTP ${res.status}`);
+  const xml = await res.text();
+  const entries = xml.match(/<entry>[\s\S]*?<\/entry>/g) || [];
+  const now = Date.now();
+  const items: WebSourceRecord[] = [];
+
+  for (const entry of entries) {
+    const idMatch = entry.match(/<id>([\s\S]*?)<\/id>/);
+    const titleMatch = entry.match(/<title>([\s\S]*?)<\/title>/);
+    const summaryMatch = entry.match(/<summary>([\s\S]*?)<\/summary>/);
+    const publishedMatch = entry.match(/<published>(\d{4})/);
+    const authorMatches = [...entry.matchAll(/<name>([\s\S]*?)<\/name>/g)].map((m) => m[1].trim());
+
+    const link = idMatch ? idMatch[1].trim().replace(/^http:\/\//, 'https://') : '';
+    if (!link || !isSafeExternalUrl(link)) continue;
+    const rawTitle = (titleMatch?.[1] || query).replace(/\s+/g, ' ').trim();
+    const rawSummary = (summaryMatch?.[1] || rawTitle).replace(/\s+/g, ' ').trim();
+    const pubYear = publishedMatch ? Number(publishedMatch[1]) : undefined;
+    const {clean, flagged} = sanitizeExternalText(rawSummary);
+    const cred = evaluateSourceCredibility({
+      kind: 'akademik',
+      publishedYear: pubYear,
+      venue: 'arXiv Preprint',
+      url: link,
+    });
+
+    items.push({
+      id: makeSourceId('ax', link),
+      adapter: 'arxiv',
+      kind: 'akademik',
+      title: sanitizeExternalText(rawTitle).clean,
+      url: link,
+      authors: authorMatches.slice(0, 3),
+      venue: 'arXiv (Preprint)',
+      publishedYear: pubYear,
+      excerpt: clean.slice(0, 1200),
+      depth: clean.length >= 260 ? 'genis_metin' : 'baslik_ozet',
+      credibilityScore: cred.score,
+      credibilityNote: cred.note,
+      retrievedAt: now,
+      outdated: cred.outdated,
+      sanitizedNote: flagged ? 'Güvenilmeyen dış yönerge filtrelendi.' : undefined,
+    });
+  }
+  return items;
+}
+
+export type WebAdapterId = 'wikipedia_tr' | 'wikipedia_en' | 'openalex' | 'crossref' | 'arxiv';
 
 export async function runMultiSourceWebSearch(
   query: string,
@@ -308,6 +381,7 @@ export async function runMultiSourceWebSearch(
       if (ad === 'wikipedia_tr') return await searchWikipedia(query, 'tr', 2);
       if (ad === 'wikipedia_en') return await searchWikipedia(query, 'en', 2);
       if (ad === 'openalex') return await searchOpenAlex(query, 2);
+      if (ad === 'arxiv') return await searchArxiv(query, 2);
       return await searchCrossref(query, 2);
     } catch (err) {
       errors.push(`${ad}: ${err instanceof Error ? err.message : String(err)}`);

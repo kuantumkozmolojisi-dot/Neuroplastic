@@ -39,7 +39,57 @@ export function createDefaultModelConfig(): ModelAdapterConfig {
     usedWebQueriesToday: 0,
     lastQueryDate: getTodayDateKey(),
     allowAutonomousWebSearch: true,
+    dailyResearchGoal: 3,
+    weeklyResearchGoal: 12,
+    maxRetriesPerTask: 3,
+    autoScheduleMinutes: 15,
   };
+}
+
+export interface BackendHealthStatus {
+  connected: boolean;
+  backgroundWorkerActive: boolean;
+  modelAvailable: boolean;
+  modelLabel: string;
+  dailyQueriesUsed: number;
+  dailyQueryLimit: number;
+  serverTaskCount: number;
+}
+
+/**
+ * Probes the optional local Express backend (/api/health).
+ * On static hosts like GitHub Pages this cleanly returns connected: false
+ * without ever faking background autonomy or external LLM connectivity.
+ */
+export async function checkBackendStatus(): Promise<BackendHealthStatus> {
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 2200);
+    const res = await fetch('/api/health', {signal: controller.signal});
+    clearTimeout(timer);
+    if (!res.ok) throw new Error('offline');
+    const data = (await res.json()) as Partial<BackendHealthStatus>;
+    if (typeof data.backgroundWorkerActive !== 'boolean') throw new Error('static');
+    return {
+      connected: true,
+      backgroundWorkerActive: Boolean(data.backgroundWorkerActive),
+      modelAvailable: Boolean(data.modelAvailable),
+      modelLabel: data.modelLabel || 'Yapılandırılmadı (Yerel Hibrit)',
+      dailyQueriesUsed: Number(data.dailyQueriesUsed || 0),
+      dailyQueryLimit: Number(data.dailyQueryLimit || 60),
+      serverTaskCount: Number(data.serverTaskCount || 0),
+    };
+  } catch {
+    return {
+      connected: false,
+      backgroundWorkerActive: false,
+      modelAvailable: false,
+      modelLabel: 'Harici model bağlı değil (Statik/Tarayıcı modu)',
+      dailyQueriesUsed: 0,
+      dailyQueryLimit: 60,
+      serverTaskCount: 0,
+    };
+  }
 }
 
 /**

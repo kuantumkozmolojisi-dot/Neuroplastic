@@ -30,6 +30,15 @@ export function sanitizeExternalText(raw: string): {clean: string; flagged: bool
   return {clean: clean.slice(0, 1200), flagged};
 }
 
+export const ALLOWED_RESEARCH_HOSTS = new Set([
+  'api.openalex.org',
+  'api.crossref.org',
+  'export.arxiv.org',
+  'tr.wikipedia.org',
+  'en.wikipedia.org',
+  'doi.org',
+]);
+
 /**
  * Ensures stored external links strictly use safe https/http schemes.
  */
@@ -37,6 +46,33 @@ export function isSafeExternalUrl(url: string): boolean {
   try {
     const parsed = new URL(url);
     return parsed.protocol === 'https:' || parsed.protocol === 'http:';
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Strict allowlist check for server-side academic/encyclopedia fetches.
+ * Rejects loopback, private IP literals, credentials, and non-allowlisted hosts.
+ */
+export function isAllowlistedResearchUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return false;
+    if (parsed.username || parsed.password) return false;
+    const host = parsed.hostname.toLowerCase();
+    if (
+      host === 'localhost' ||
+      host === '127.0.0.1' ||
+      host === '0.0.0.0' ||
+      host === '169.254.169.254' ||
+      /^10\./.test(host) ||
+      /^192\.168\./.test(host) ||
+      /^172\.(1[6-9]|2\d|3[01])\./.test(host)
+    ) {
+      return false;
+    }
+    return ALLOWED_RESEARCH_HOSTS.has(host);
   } catch {
     return false;
   }

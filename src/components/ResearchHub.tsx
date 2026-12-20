@@ -38,6 +38,7 @@ const ADAPTER_OPTIONS: Array<{id: WebAdapterId; label: string; note: string}> = 
   {id: 'wikipedia_en', label: 'Wikipedia EN', note: 'İngilizce özet'},
   {id: 'openalex', label: 'OpenAlex', note: 'Akademik makale'},
   {id: 'crossref', label: 'Crossref', note: 'DOI yayın'},
+  {id: 'arxiv', label: 'arXiv', note: 'Ön baskı makale'},
 ];
 
 const STATUS_LABELS: Record<ResearchTask['status'], string> = {

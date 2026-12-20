@@ -161,7 +161,7 @@ export function LanguageView({
 
         <div className="flex items-center gap-3">
           <div className="flex items-center gap-1.5 text-xs">
-            {(['all', 'tr', 'en'] as const).map((lf) => (
+            {(['all', 'tr', 'en', 'de', 'fr', 'es'] as const).map((lf) => (
               <button
                 key={lf}
                 type="button"
@@ -172,7 +172,7 @@ export function LanguageView({
                     : 'text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-white/5'
                 }`}
               >
-                {lf === 'all' ? 'Tümü' : lf === 'tr' ? 'Türkçe' : 'İngilizce'}
+                {lf === 'all' ? 'Tümü' : lf.toUpperCase()}
               </button>
             ))}
           </div>
@@ -209,8 +209,11 @@ export function LanguageView({
               onChange={(e) => setLang(e.target.value as SupportedLang)}
               className="px-3 py-2 text-sm rounded bg-white dark:bg-[#0D121A] border border-slate-300 dark:border-white/15 text-slate-900 dark:text-white"
             >
-              <option value="tr">Türkçe</option>
-              <option value="en">İngilizce</option>
+              <option value="tr">Türkçe (TR)</option>
+              <option value="en">İngilizce (EN)</option>
+              <option value="de">Almanca (DE)</option>
+              <option value="fr">Fransızca (FR)</option>
+              <option value="es">İspanyolca (ES)</option>
             </select>
             <select
               value={pos}

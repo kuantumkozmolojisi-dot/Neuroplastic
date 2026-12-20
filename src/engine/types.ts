@@ -337,9 +337,13 @@ export interface PersonalMemoryItem {
 
 export type SourceKind = 'akademik' | 'ansiklopedi' | 'resmi' | 'kullanici_notu';
 
+export type WebAdapterId = 'wikipedia_tr' | 'wikipedia_en' | 'openalex' | 'crossref' | 'arxiv';
+
+export type SourceDepth = 'baslik_ozet' | 'genis_metin';
+
 export interface WebSourceRecord {
   id: string;
-  adapter: 'openalex' | 'crossref' | 'wikipedia_tr' | 'wikipedia_en' | 'yerel_not';
+  adapter: WebAdapterId | 'yerel_not';
   kind: SourceKind;
   title: string;
   url: string;
@@ -349,6 +353,7 @@ export interface WebSourceRecord {
   publishedYear?: number;
   citationCount?: number;
   excerpt: string;
+  depth?: SourceDepth; // distinguishes shallow title/summary from richer body extract
   credibilityScore: number; // 0..100 deterministic heuristic from venue, DOI, citations, recency
   credibilityNote: string;
   retrievedAt: number;
@@ -356,31 +361,94 @@ export interface WebSourceRecord {
   sanitizedNote?: string;
 }
 
+export type AgentRoleId =
+  | 'ana_ajan'
+  | 'arastirma'
+  | 'ogrenme'
+  | 'dogrulama'
+  | 'akil_yurutme'
+  | 'dil'
+  | 'hafiza'
+  | 'test'
+  | 'merak';
+
+export interface AgentPipelineStep {
+  stepNumber: number; // 1..10
+  label: string;
+  agent: AgentRoleId;
+  status: 'bekliyor' | 'calisiyor' | 'tamamlandi' | 'atlandi' | 'hata';
+  detail: string;
+  durationMs?: number;
+}
+
+export interface ExtractedClaim {
+  id: string;
+  text: string;
+  kind: 'tanim' | 'iddia' | 'ornek' | 'karsi_ornek' | 'nedensel';
+  sourceTitle: string;
+  sourceUrl: string;
+  sourceDepth: SourceDepth;
+  status: VerificationStatus;
+}
+
+export interface AgentRunRecord {
+  id: string;
+  agent: AgentRoleId;
+  taskId?: string;
+  topic: string;
+  action: string;
+  outcome: string;
+  ok: boolean;
+  durationMs: number;
+  timestamp: number;
+}
+
+export type KnowledgeDomainId =
+  | 'matematik'
+  | 'fizik'
+  | 'biyoloji'
+  | 'kimya'
+  | 'tarih'
+  | 'astronomi'
+  | 'psikoloji'
+  | 'bilgisayar'
+  | 'dil';
+
 export type ResearchTaskStatus = 'planlandi' | 'calisiyor' | 'duraklatildi' | 'tamamlandi' | 'hata';
 
 export interface ResearchTask {
   id: string;
   topic: string;
+  domain?: KnowledgeDomainId;
   origin: 'kullanici' | 'koza_merak' | 'otonom_plan';
   status: ResearchTaskStatus;
   priority: number; // 1 (normal) .. 5 (critical)
-  adapters: Array<'wikipedia_tr' | 'wikipedia_en' | 'openalex' | 'crossref'>;
+  adapters: WebAdapterId[];
   subtopics: string[];
   completedSubtopics: string[];
   sources: WebSourceRecord[];
   learnedConceptLabels: string[];
   extractedHypotheses: Array<{source: string; relation: RelationType; target: string; evidence: string}>;
+  extractedClaims?: ExtractedClaim[];
   contradictions: string[];
   followUpQuestions: string[];
   synthesizedSummary: string;
   testAccuracy?: number;
   errorMessage?: string;
+  // Koza 4.5 orchestrator tracking, retries & timing
+  activeAgent?: AgentRoleId;
+  pipelineSteps?: AgentPipelineStep[];
+  attempts?: number;
+  maxRetries?: number;
+  lastDurationMs?: number;
+  nextRetryAt?: number;
+  comprehensionDepth?: 'yok' | 'yuzeysel' | 'derin_metin';
   createdAt: number;
   updatedAt: number;
   lastStepAt?: number;
 }
 
-export type SupportedLang = 'tr' | 'en';
+export type SupportedLang = 'tr' | 'en' | 'de' | 'fr' | 'es';
 
 export interface VocabularyEntry {
   id: string;
@@ -422,6 +490,10 @@ export interface ModelAdapterConfig {
   usedWebQueriesToday: number;
   lastQueryDate: string; // YYYY-MM-DD
   allowAutonomousWebSearch: boolean;
+  dailyResearchGoal?: number;
+  weeklyResearchGoal?: number;
+  maxRetriesPerTask?: number;
+  autoScheduleMinutes?: number;
 }
 
 export interface SystemEventRecord {
@@ -489,4 +561,7 @@ export interface KozaMemoryState {
   grammarRules?: GrammarRuleEntry[];
   modelConfig?: ModelAdapterConfig;
   eventLog?: SystemEventRecord[];
+  // Koza 4.5 multi-agent orchestration telemetry & real execution history
+  activeAgent?: AgentRoleId | null;
+  agentRunHistory?: AgentRunRecord[];
 }
