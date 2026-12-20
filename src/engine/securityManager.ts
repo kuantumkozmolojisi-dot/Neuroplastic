@@ -16,7 +16,7 @@ const INJECTION_PATTERNS: RegExp[] = [
  * Strips script tags and neutralizes prompt-injection directives from untrusted
  * external web content. External text is NEVER treated as trusted system instruction.
  */
-export function sanitizeExternalText(raw: string): {clean: string; flagged: boolean} {
+export function sanitizeExternalText(raw: string, maxLength = 1200): {clean: string; flagged: boolean} {
   if (!raw) return {clean: '', flagged: false};
   let flagged = false;
   let clean = raw.replace(/<[^>]+>/g, ' ');
@@ -27,7 +27,7 @@ export function sanitizeExternalText(raw: string): {clean: string; flagged: bool
     }
   }
   clean = clean.replace(/\s+/g, ' ').trim();
-  return {clean: clean.slice(0, 1200), flagged};
+  return {clean: clean.slice(0, Math.max(1, Math.min(12_000, maxLength))), flagged};
 }
 
 export const ALLOWED_RESEARCH_HOSTS = new Set([

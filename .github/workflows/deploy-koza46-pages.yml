@@ -1,0 +1,53 @@
+name: Deploy Koza 4.6 to GitHub Pages
+
+on:
+  push:
+    branches: ['koza-4.6-autonomy']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: koza-46-pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Koza 4.6 branch
+        uses: actions/checkout@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install dependencies
+        run: npm install
+      - name: Type check
+        run: npm run lint
+      - name: Engine and backend persistence tests
+        env:
+          KOZA_DATA_DIR: ./.test-data
+        run: npm run test
+      - name: Build for GitHub Pages
+        env:
+          GITHUB_PAGES_BASE: /Neuroplastic/
+        run: npm run build
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: ./dist
+
+  deploy:
+    environment:
+      name: koza-4.6-preview
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - name: Deploy Koza 4.6
+        id: deployment
+        uses: actions/deploy-pages@v4

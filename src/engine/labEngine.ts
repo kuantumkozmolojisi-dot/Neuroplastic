@@ -26,17 +26,14 @@ function queryKnowledgeGraph(
   relationHint?: RelationType,
 ): {answer: string; confidence: number; matchedEdgeIds: string[]} {
   const sid = foldTurkish(subjectLabel);
-  const node = state.concepts[sid];
+  // Concept IDs are stable slugs and do not necessarily equal normalized labels.
+  // Resolve the node once instead of recursively retrying the same fuzzy match.
+  const stem = stemTurkish(subjectLabel);
+  const node = state.concepts[sid] || Object.values(state.concepts).find(
+    (candidate) => candidate.stem === stem || normalizedSimilarity(candidate.normalized, sid) >= 0.78,
+  );
   if (!node) {
-    // Fallback to fuzzy/stem lookup
-    const stem = stemTurkish(subjectLabel);
-    const fuzzy = Object.values(state.concepts).find(
-      (c) => c.stem === stem || normalizedSimilarity(c.normalized, sid) >= 0.78,
-    );
-    if (!fuzzy) {
-      return {answer: 'Bilmiyorum (hafızamda kayıtlı değil).', confidence: 0.05, matchedEdgeIds: []};
-    }
-    return queryKnowledgeGraph(state, fuzzy.label, relationHint);
+    return {answer: 'Bilmiyorum (hafızamda kayıtlı değil).', confidence: 0.05, matchedEdgeIds: []};
   }
 
   const edges = state.edges.filter(

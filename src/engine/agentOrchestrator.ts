@@ -21,18 +21,23 @@ export interface AgentDescriptor {
   id: AgentRoleId;
   name: string;
   responsibility: string;
+  inputSchema: string;
+  outputSchema: string;
+  tools: string[];
+  failurePolicy: string;
+  completionCriteria: string;
 }
 
 export const AGENT_ROSTER: AgentDescriptor[] = [
-  {id: 'ana_ajan', name: 'Ana Ajan', responsibility: 'Görevleri böler, önceliklendirir ve uzman ajanları koordine eder.'},
-  {id: 'arastirma', name: 'Araştırma Ajanı', responsibility: 'OpenAlex, Crossref, arXiv ve Vikipedi TR/EN üzerinden gerçek kaynak toplar.'},
-  {id: 'ogrenme', name: 'Öğrenme Ajanı', responsibility: 'Erişilen metinlerden tanım, iddia, örnek ve karşı örnek çıkarır.'},
-  {id: 'dogrulama', name: 'Doğrulama Ajanı', responsibility: 'Kaynakları karşılaştırır, çelişki ve eskilikleri işaretler.'},
-  {id: 'akil_yurutme', name: 'Akıl Yürütme Ajanı', responsibility: 'Kavramlar arası nedensel ve geçişli hipotez bağları kurar.'},
-  {id: 'dil', name: 'Dil Ajanı', responsibility: 'Çok dilli kelime, kök, ek ve örnek cümle adaylarını işler.'},
-  {id: 'hafiza', name: 'Hafıza Ajanı', responsibility: 'Ortak 5 katmanlı hafızayı günceller ve tekrarları birleştirir.'},
-  {id: 'test', name: 'Test Ajanı', responsibility: 'Bağımsız sorular üretir ve gerçek doğruluk ile Brier hatasını ölçer.'},
-  {id: 'merak', name: 'Merak Ajanı', responsibility: 'Başarısız test ve bilgi açıklarından yeni öğrenme hedefleri çıkarır.'},
+  {id: 'ana_ajan', name: 'Ana Ajan', responsibility: 'Görevleri böler, önceliklendirir ve uzman ajanları koordine eder.', inputSchema: 'ResearchTask(topic, priority, adapters)', outputSchema: 'PipelinePlan(domain, subtopics, orderedSteps)', tools: ['inferDomainForTopic', 'buildInitialPipeline', 'getNextRunnableTask'], failurePolicy: 'Plan hatasını görev kaydına yazar; tekrar denenebilir.', completionCriteria: 'Konu alanı ve sıralı araştırma adımları belirlenir.'},
+  {id: 'arastirma', name: 'Araştırma Ajanı', responsibility: 'OpenAlex, Crossref, arXiv ve Vikipedi TR/EN üzerinden gerçek kaynak toplar.', inputSchema: 'topic + subtopic + WebAdapterId[]', outputSchema: 'WebSourceRecord[] + adapterErrors[]', tools: ['runMultiSourceWebSearch', 'OpenAlex', 'Crossref', 'arXiv', 'Wikipedia'], failurePolicy: 'Hata kaydedilir; artan bekleme ile sınırlı yeniden deneme yapılır.', completionCriteria: 'Kaynaklar URL ve adaptör kimliğiyle kaydedilir veya açık hata döner.'},
+  {id: 'ogrenme', name: 'Öğrenme Ajanı', responsibility: 'Erişilen metinlerden tanım, iddia, örnek ve karşı örnek çıkarır.', inputSchema: 'topic + WebSourceRecord[]', outputSchema: 'ExtractedClaim[] + comprehensionDepth', tools: ['extractDeepClaims', 'text segmentation'], failurePolicy: 'Kaynak derinliği yetersizse yüzeysel olarak işaretler.', completionCriteria: 'Her çıkarım kaynak başlığı, URL ve metin derinliğiyle eşleşir.'},
+  {id: 'dogrulama', name: 'Doğrulama Ajanı', responsibility: 'Kaynakları karşılaştırır, çelişki ve eskilikleri işaretler.', inputSchema: 'WebSourceRecord[] + ExtractedClaim[]', outputSchema: 'contradictions[] + independentAdapterCount', tools: ['detectCrossSourceContradictions', 'source URL deduplication'], failurePolicy: 'Yetersiz bağımsız kaynak varsa doğrulanmış statüsü vermez.', completionCriteria: 'Kaynak bağımsızlığı ve çelişkiler kaydedilir; güvenilirlik doğrulukla karıştırılmaz.'},
+  {id: 'akil_yurutme', name: 'Akıl Yürütme Ajanı', responsibility: 'Kavramlar arası nedensel ve geçişli hipotez bağları kurar.', inputSchema: 'ExtractedClaim[] + concept candidates', outputSchema: 'RelationHypothesis[]', tools: ['claim-kind mapping', 'concept graph'], failurePolicy: 'Kanıtı olmayan bağları hipotez olarak bırakır.', completionCriteria: 'Her ilişki kaynak cümlesiyle ve hipotez statüsüyle kaydedilir.'},
+  {id: 'dil', name: 'Dil Ajanı', responsibility: 'Çok dilli kelime, kök, ek ve örnek cümle adaylarını işler.', inputSchema: 'concept candidates + source-language metadata', outputSchema: 'VocabularyEntry candidate', tools: ['createVocabularyEntry', 'foldTurkish'], failurePolicy: 'Yeterli metin yoksa sözlük kaydı üretmez ve bunu loglar.', completionCriteria: 'Yeni terim kaynak cümlesiyle eşleşir; tekrar kayıt açılmaz.'},
+  {id: 'hafiza', name: 'Hafıza Ajanı', responsibility: 'Ortak 5 katmanlı hafızayı günceller ve tekrarları birleştirir.', inputSchema: 'sources + claims + concepts + relations', outputSchema: 'updated concepts, edges, sources and experiences', tools: ['mergeDuplicateConcepts', 'shared KozaMemoryState'], failurePolicy: 'Hafıza yazımı başarısızsa görev tamamlandı sayılmaz.', completionCriteria: 'Kaynaklar ve kavramlar kalıcı state içinde tekilleştirilir.'},
+  {id: 'test', name: 'Test Ajanı', responsibility: 'Bağımsız sorular üretir ve gerçek doğruluk ile Brier hatasını ölçer.', inputSchema: 'learned concepts + benchmark items', outputSchema: 'LabRunReport + accuracyPercent', tools: ['runBenchmarkEvaluation'], failurePolicy: 'Değerlendirme verisi yoksa puan üretmez.', completionCriteria: 'Test sonucu ve ölçüm tarihi kaydedilir.'},
+  {id: 'merak', name: 'Merak Ajanı', responsibility: 'Başarısız test ve bilgi açıklarından yeni öğrenme hedefleri çıkarır.', inputSchema: 'test report + follow-up questions + queued tasks', outputSchema: 'optional ResearchTask', tools: ['computeCuriosityQueue', 'createResearchTask'], failurePolicy: 'Aynı hedef kuyrukta varsa yinelenen görev oluşturmaz.', completionCriteria: 'Düşük performans veya bilgi açığı yeni ve izlenebilir hedefe dönüşür.'},
 ];
 
 export const AGENT_LABEL: Record<AgentRoleId, string> = Object.fromEntries(
@@ -108,7 +113,7 @@ export function extractDeepClaims(
 ): ExtractedClaim[] {
   const claims: ExtractedClaim[] = [];
   for (const src of sources) {
-    const depth = src.depth || (src.excerpt.length >= 260 ? 'genis_metin' : 'baslik_ozet');
+    const depth = src.fullTextAccess === 'tam_metin' ? 'genis_metin' : 'baslik_ozet';
     const sentences = src.excerpt
       .split(/(?<=[.!?])\s+/)
       .map((s) => s.trim())
@@ -348,6 +353,7 @@ export async function orchestrateTaskStep(
     updatedAt: now,
   };
   consumeWebQueryQuota(nextState, task.adapters.length);
+  appendAgentRun(nextState, {agent: 'ana_ajan', taskId: task.id, topic: task.topic, action: 'Konu analizi ve görev planı', outcome: `${DOMAIN_LABELS[task.domain || 'biyoloji']} alanında ${task.subtopics.length} alt başlık planlandı.`, ok: true, durationMs: 4});
 
   const existingUrls = new Set(task.sources.map((s) => s.url));
   const uniqueNew = found.filter((s) => !existingUrls.has(s.url));
@@ -388,13 +394,13 @@ export async function orchestrateTaskStep(
   setStep(3, 'tamamlandi', `${uniqueNew.length} yeni, toplam ${combinedSources.length} benzersiz kaynak`, s3Ms);
 
   // Step 4: Öğrenme Ajanı measures source comprehension depth honestly
-  const deepCount = combinedSources.filter((s) => (s.depth || (s.excerpt.length >= 260 ? 'genis_metin' : 'baslik_ozet')) === 'genis_metin').length;
+  const deepCount = combinedSources.filter((s) => s.fullTextAccess === 'tam_metin').length;
   const compDepth: ResearchTask['comprehensionDepth'] =
     deepCount >= 2 ? 'derin_metin' : combinedSources.length > 0 ? 'yuzeysel' : 'yok';
   setStep(
     4,
     'tamamlandi',
-    `${deepCount}/${combinedSources.length} geniş metin incelendi (${compDepth === 'derin_metin' ? 'derin analiz' : 'özet düzeyinde'})`,
+    `${deepCount}/${combinedSources.length} tam metin incelendi (${compDepth === 'derin_metin' ? 'derin analiz' : 'özet düzeyinde'})`,
     6,
   );
 
@@ -459,6 +465,7 @@ export async function orchestrateTaskStep(
     evidence: c.text.slice(0, 180),
   }));
   setStep(8, 'tamamlandi', `${newHypotheses.length} yapılandırılmış hipotez üretildi`, 5);
+  appendAgentRun(nextState, {agent: 'akil_yurutme', taskId: task.id, topic: task.topic, action: 'İlişki ve hipotez çıkarımı', outcome: `${newHypotheses.length} kanıta bağlı ilişki hipotezi üretildi.`, ok: newHypotheses.length > 0, durationMs: 5});
 
   // Language Agent pass: adds 1 real glossary term candidate if missing
   const candidateWord = topConcepts.find(
@@ -476,6 +483,7 @@ export async function orchestrateTaskStep(
       }),
     );
   }
+  appendAgentRun(nextState, {agent: 'dil', taskId: task.id, topic: task.topic, action: 'Terim ve sözlük adayı taraması', outcome: candidateWord && newClaims[0] ? `'${candidateWord}' terimi kaynak cümlesiyle sözlüğe eklendi.` : 'Yeni ve yeterli kanıtlı terim adayı bulunmadı.', ok: true, durationMs: 3});
 
   // Step 9: Hafıza Ajanı updates shared 5-layer memory & merges duplicate concepts
   const topicId = foldTurkish(task.topic).replace(/\s+/g, '_').slice(0, 40) || 'arastirma';
@@ -584,6 +592,7 @@ export async function orchestrateTaskStep(
     `Hafızaya eklendi (${topConcepts.length} kavram${mergedRes.mergedCount > 0 ? `, ${mergedRes.mergedCount} tekrar birleşti` : ''})`,
     7,
   );
+  appendAgentRun(nextState, {agent: 'hafiza', taskId: task.id, topic: task.topic, action: 'Ortak hafızayı güncelleme ve tekilleştirme', outcome: `${topConcepts.length} kavram işlendi; ${mergedRes.mergedCount} tekrar birleştirildi.`, ok: true, durationMs: 7});
 
   // Step 10: Test Ajanı adds independent transfer question & evaluates benchmark
   const testKeywords = buildIndependentTestKeywords(task.topic, topConcepts);
@@ -622,9 +631,27 @@ export async function orchestrateTaskStep(
     ]),
   ).slice(0, 6);
 
+  // Merak Ajanı: düşük değerlendirme sonucu için yinelenmeyen takip araştırması oluşturur.
+  let curiosityCreated = false;
+  if (bench.report.accuracyPercent < 60 && followUps[0]) {
+    const target = followUps[0];
+    const duplicate = tasks.some((queued) => foldTurkish(queued.topic) === foldTurkish(target));
+    if (!duplicate) {
+      const curiosityTask = createResearchTask(target, 'koza_merak', 3, task.adapters);
+      curiosityTask.domain = inferDomainForTopic(target);
+      curiosityTask.pipelineSteps = buildInitialPipeline(target);
+      curiosityTask.attempts = 0;
+      curiosityTask.maxRetries = task.maxRetries;
+      curiosityTask.comprehensionDepth = 'yok';
+      tasks.push(curiosityTask);
+      curiosityCreated = true;
+    }
+  }
+  appendAgentRun(nextState, {agent: 'merak', taskId: task.id, topic: task.topic, action: 'Öğrenme açığına göre yeni hedef planlama', outcome: curiosityCreated ? 'Düşük test sonucu için yeni takip araştırması kuyruğa eklendi.' : 'Yeni hedef gerekmiyor veya yinelenen görev zaten mevcut.', ok: true, durationMs: 4});
+
   // Adaptive re-planning: if contradictions found, lower verification claim honesty & suggest follow-up
   const summaryLines = [
-    `"${task.topic}" (${DOMAIN_LABELS[task.domain || 'biyoloji']}) için ${combinedSources.length} benzersiz kaynak incelendi (${deepCount} geniş metin, ort. güvenilirlik ${avgCred}/100).`,
+    `"${task.topic}" (${DOMAIN_LABELS[task.domain || 'biyoloji']}) için ${combinedSources.length} benzersiz kaynak incelendi (${deepCount} tam metin, ort. güvenilirlik ${avgCred}/100).`,
     newClaims.length > 0 ? `${newClaims.length} iddia/örnek çıkarıldı; bilgiler henüz hipotez ve sınama kaydı olarak tutuluyor.` : '',
     contradictions.length > 0 ? `${contradictions.length} çelişki/eskilik uyarısı doğrulama ajanı tarafından işaretlendi.` : '',
   ].filter(Boolean);
@@ -720,7 +747,7 @@ export function getNextRunnableTask(state: KozaMemoryState): ResearchTask | null
   const now = Date.now();
   const candidates = (state.researchTasks || []).filter(
     (t) =>
-      (t.status === 'planlandi' || t.status === 'duraklatildi') &&
+      !t.pausedByUser && (t.status === 'planlandi' || t.status === 'duraklatildi') &&
       (!t.nextRetryAt || t.nextRetryAt <= now),
   );
   if (candidates.length === 0) return null;

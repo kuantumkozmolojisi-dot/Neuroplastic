@@ -42,7 +42,6 @@ import {
   buildInitialPipeline,
   getNextRunnableTask,
   inferDomainForTopic,
-  orchestrateTaskStep,
   planMultiDomainGoals,
 } from './engine/agentOrchestrator';
 import {WebAdapterId} from './engine/webSearchAdapters';
@@ -80,6 +79,7 @@ import {ResultsCenter, ResultsCenterTab} from './components/ResultsCenter';
 import {MindHub} from './components/MindHub';
 import {PWAInstallButton} from './components/PWAInstallButton';
 import {OfflineIndicator} from './components/OfflineIndicator';
+import {checkCloudWorkerHealth, enqueueCloudTask, ensureCloudTasks, loadOrMigrateCloudState, persistCloudTask, refreshCloudAgentRuns, refreshCloudResearchTasks, saveCloudState} from './lib/kozaCloud';
 
 type TabId = 'tasks' | 'results' | 'mind';
 
@@ -113,7 +113,6 @@ export default function App() {
   const [tasksMode, setTasksMode] = useState<'overview' | 'chat'>('overview');
   const [resultsSubTab, setResultsSubTab] = useState<ResultsCenterTab>('reports');
   const [runningTaskId, setRunningTaskId] = useState<string | null>(null);
-  const [autoRunEnabled, setAutoRunEnabled] = useState<boolean>(false);
   const [backendHealth, setBackendHealth] = useState<BackendHealthStatus>({
     connected: false,
     backgroundWorkerActive: false,
@@ -141,31 +140,86 @@ export default function App() {
 
   const evolution = useMemo(() => computeEvolution(state), [state]);
 
-  // Hydrate persistent state & versioned snapshots from IndexedDB on mount
+  // Hydrate IndexedDB + authenticated Supabase state, then restore durable task/agent history.
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const [stored, snaps] = await Promise.all([
-        loadStateFromIndexedDB(),
-        listMemorySnapshots(),
-      ]);
+      const [stored, snaps] = await Promise.all([loadStateFromIndexedDB(), listMemorySnapshots()]);
       if (cancelled) return;
-      if (stored) {
-        const normalized = normalizeLoadedState(stored);
+      const localState = normalizeLoadedState(stored ?? stateRef.current);
+      if (!stored) await saveStateToIndexedDB(localState);
+      try {
+        const cloud = await loadOrMigrateCloudState(localState,
+          () => createMemorySnapshot(localState, 'Supabase aktarım öncesi yedek'));
+        if (cancelled) return;
+        let normalized = normalizeLoadedState(cloud.state);
+        await ensureCloudTasks(normalized.researchTasks ?? []);
+        const [tasks, runs] = await Promise.all([refreshCloudResearchTasks(), refreshCloudAgentRuns()]);
+        if (cancelled) return;
+        const taskMap = new Map((normalized.researchTasks ?? []).map(task=>[task.id,task]));
+        for (const task of tasks) taskMap.set(task.id,task);
+        const runMap = new Map((normalized.agentRunHistory ?? []).map(run=>[run.id,run]));
+        for (const run of runs) runMap.set(run.id,run);
+        normalized = {
+          ...normalized,
+          researchTasks:[...taskMap.values()].sort((a,b)=>b.priority-a.priority || b.updatedAt-a.updatedAt),
+          agentRunHistory:[...runMap.values()].sort((a,b)=>a.timestamp-b.timestamp).slice(-500),
+        };
         stateRef.current = normalized;
         setState(normalized);
-      } else {
-        await saveStateToIndexedDB(stateRef.current);
+        void saveStateToIndexedDB(normalized);
+      } catch (cloudError) {
+        console.error('Koza cloud hydration failed; local IndexedDB remains available.', cloudError);
+        stateRef.current = localState;
+        setState(localState);
       }
       setSnapshots(snaps);
       hydratedRef.current = true;
     })();
-    void checkBackendStatus().then((status) => {
-      if (!cancelled) setBackendHealth(status);
-    });
-    return () => {
-      cancelled = true;
+    const refreshStatus = async () => {
+      const [base, worker] = await Promise.all([checkBackendStatus(), checkCloudWorkerHealth()]);
+      if (!cancelled) setBackendHealth({
+        ...base, connected:worker.configured, backgroundWorkerActive:worker.configured, modelAvailable:false,
+        modelLabel:worker.configured ? 'Anahtarsız kaynak taraması (OpenAlex, Crossref, arXiv, Wikipedia)' : 'Ücretli model etkin değil · bulut işçisi bağlantısı bekleniyor',
+      });
     };
+    void refreshStatus();
+    return () => { cancelled = true; };
+  }, []);
+
+  // Refresh task and agent state from Supabase while open; the database scheduler runs independently.
+  useEffect(() => {
+    let cancelled = false;
+    const refresh = async () => {
+      if (!hydratedRef.current) return;
+      try {
+        const [tasks, runs, worker] = await Promise.all([refreshCloudResearchTasks(), refreshCloudAgentRuns(), checkCloudWorkerHealth()]);
+        if (cancelled) return;
+        setState(previous => {
+          const taskMap = new Map((previous.researchTasks ?? []).map(task=>[task.id,task]));
+          for (const task of tasks) taskMap.set(task.id,task);
+          const runMap = new Map((previous.agentRunHistory ?? []).map(run=>[run.id,run]));
+          for (const run of runs) runMap.set(run.id,run);
+          const next = {
+            ...previous,
+            researchTasks:[...taskMap.values()].sort((a,b)=>b.priority-a.priority || b.updatedAt-a.updatedAt),
+            agentRunHistory:[...runMap.values()].sort((a,b)=>a.timestamp-b.timestamp).slice(-500),
+          };
+          stateRef.current = next;
+          return next;
+        });
+        setBackendHealth(previous=>({
+          ...previous, connected:worker.configured, backgroundWorkerActive:worker.configured,
+          modelAvailable:false,
+          modelLabel:worker.configured ? 'Anahtarsız kaynak taraması (OpenAlex, Crossref, arXiv, Wikipedia)' : 'Ücretli model etkin değil · bulut işçisi bağlantısı bekleniyor',
+        }));
+      } catch (error) {
+        console.error('Koza cloud task refresh failed.',error);
+      }
+    };
+    const timer = window.setInterval(()=>void refresh(),12000);
+    void refresh();
+    return ()=>{cancelled=true;window.clearInterval(timer);};
   }, []);
 
   // Theme sync
@@ -182,12 +236,15 @@ export default function App() {
     if (metaTheme) metaTheme.setAttribute('content', isDark ? '#090C11' : '#F6F8FB');
   }, [isDark]);
 
-  // Debounced persistence to IndexedDB
+  // Persist locally and to the authenticated user's Supabase checkpoint.
   useEffect(() => {
     if (!hydratedRef.current) return;
     const timer = window.setTimeout(() => {
       void saveStateToIndexedDB(state);
-    }, 300);
+      void saveCloudState(state).catch((error) => {
+        console.error('Koza Supabase state sync failed; local IndexedDB copy is retained.', error);
+      });
+    }, 900);
     return () => window.clearTimeout(timer);
   }, [state]);
 
@@ -315,110 +372,86 @@ export default function App() {
     setState((prev) => deleteBenchmarkItem(prev, itemId));
   }, []);
 
-  // Koza 4.5 Autonomous Multi-Agent Research Orchestrator handlers
+  // Durable cloud task queue. User actions update per-user Supabase rows; the scheduled
+  // Edge Function continues source research even after the browser closes.
   const handleCreateResearchTask = useCallback((topic: string, adapters: WebAdapterId[]) => {
     lastActivityRef.current = Date.now();
-    setState((prev) => {
-      const task = createResearchTask(topic, 'kullanici', 4, adapters);
-      task.domain = inferDomainForTopic(topic);
-      task.pipelineSteps = buildInitialPipeline(topic);
-      task.attempts = 0;
-      task.maxRetries = prev.modelConfig?.maxRetriesPerTask ?? 3;
-      task.comprehensionDepth = 'yok';
-      const next: KozaMemoryState = {
-        ...prev,
-        researchTasks: [task, ...(prev.researchTasks || [])],
-        eventLog: [...(prev.eventLog || [])],
-        updatedAt: Date.now(),
-      };
-      appendEventLog(next, 'info', 'AnaAjan', `"${topic}" araştırma görevi kuyruğa eklendi.`);
-      return next;
+    const task = createResearchTask(topic,'kullanici',4,adapters);
+    task.domain = inferDomainForTopic(topic);
+    task.pipelineSteps = buildInitialPipeline(topic);
+    task.attempts = 0;
+    task.maxRetries = stateRef.current.modelConfig?.maxRetriesPerTask ?? 3;
+    task.comprehensionDepth = 'yok';
+    const next = {...stateRef.current,researchTasks:[task,...(stateRef.current.researchTasks ?? [])],updatedAt:Date.now()};
+    appendEventLog(next,'info','AnaAjan',`"${topic}" kalıcı Supabase araştırma kuyruğuna ekleniyor.`);
+    stateRef.current = next;
+    setState(next);
+    void enqueueCloudTask(task).catch(error=>{
+      console.error('Koza task enqueue failed.',error);
+      const failed = {...task,status:'hata' as const,errorMessage:error instanceof Error?error.message:'Supabase kuyruğuna yazılamadı.',updatedAt:Date.now()};
+      const fallback = {...stateRef.current,researchTasks:(stateRef.current.researchTasks ?? []).map(item=>item.id===task.id?failed:item)};
+      stateRef.current = fallback;
+      setState(fallback);
     });
   }, []);
 
   const handlePlanAutonomous10 = useCallback(() => {
     lastActivityRef.current = Date.now();
-    setState((prev) => planMultiDomainGoals(prev, 10).state);
+    const existing = new Set((stateRef.current.researchTasks ?? []).map(task=>task.id));
+    const planned = planMultiDomainGoals(stateRef.current,10);
+    const additions = (planned.state.researchTasks ?? []).filter(task=>!existing.has(task.id));
+    stateRef.current = planned.state;
+    setState(planned.state);
+    void ensureCloudTasks(additions).catch(error=>console.error('Koza autonomous plan cloud sync failed.',error));
   }, []);
 
-  const handleRunResearchStep = useCallback(
-    async (taskId: string) => {
-      if (runningTaskId) return;
-      lastActivityRef.current = Date.now();
-      setRunningTaskId(taskId);
-      setState((prev) => ({...prev, activeAgent: 'arastirma'}));
-      try {
-        const res = await orchestrateTaskStep(stateRef.current, taskId);
-        stateRef.current = res.state;
-        setState(res.state);
-      } finally {
-        setRunningTaskId(null);
-      }
-    },
-    [runningTaskId],
-  );
+  const handleRunResearchStep = useCallback(async (taskId: string) => {
+    const current = (stateRef.current.researchTasks ?? []).find(task=>task.id===taskId);
+    if (!current) return;
+    const queued = {...current,status:'planlandi' as const,pausedByUser:false,errorMessage:undefined,nextRetryAt:undefined,updatedAt:Date.now()};
+    const next = {...stateRef.current,researchTasks:(stateRef.current.researchTasks ?? []).map(task=>task.id===taskId?queued:task)};
+    stateRef.current = next;
+    setState(next);
+    try {
+      await persistCloudTask(queued);
+    } catch (error) {
+      const failed = {...queued,status:'hata' as const,errorMessage:error instanceof Error?error.message:'Bulut kuyruğu güncellenemedi.',updatedAt:Date.now()};
+      const fallback = {...stateRef.current,researchTasks:(stateRef.current.researchTasks ?? []).map(task=>task.id===taskId?failed:task)};
+      stateRef.current = fallback;
+      setState(fallback);
+    }
+  }, []);
 
   const handleRunNextRunnable = useCallback(() => {
-    if (runningTaskId) return;
-    const nextTask = getNextRunnableTask(stateRef.current);
-    if (nextTask) {
-      void handleRunResearchStep(nextTask.id);
-    }
-  }, [handleRunResearchStep, runningTaskId]);
+    const task = getNextRunnableTask(stateRef.current);
+    if (task) void handleRunResearchStep(task.id);
+  }, [handleRunResearchStep]);
+
+  const updateCloudTask = useCallback((taskId: string, transform: (task: NonNullable<KozaMemoryState['researchTasks']>[number]) => NonNullable<KozaMemoryState['researchTasks']>[number]) => {
+    const current = (stateRef.current.researchTasks ?? []).find(task=>task.id===taskId);
+    if (!current) return;
+    const updated = transform(current);
+    const next = {...stateRef.current,researchTasks:(stateRef.current.researchTasks ?? []).map(task=>task.id===taskId?updated:task),updatedAt:Date.now()};
+    stateRef.current = next;
+    setState(next);
+    void persistCloudTask(updated).catch(error=>console.error('Koza task state sync failed.',error));
+  }, []);
 
   const handleRetryResearchTask = useCallback((taskId: string) => {
-    setState((prev) => ({
-      ...prev,
-      researchTasks: (prev.researchTasks || []).map((t) =>
-        t.id === taskId
-          ? {
-              ...t,
-              status: 'planlandi',
-              errorMessage: undefined,
-              nextRetryAt: undefined,
-              updatedAt: Date.now(),
-            }
-          : t,
-      ),
-    }));
-  }, []);
+    updateCloudTask(taskId,task=>({...task,status:'planlandi',pausedByUser:false,errorMessage:undefined,nextRetryAt:undefined,updatedAt:Date.now()}));
+  },[updateCloudTask]);
 
   const handlePauseResearchTask = useCallback((taskId: string) => {
-    setState((prev) => ({
-      ...prev,
-      researchTasks: (prev.researchTasks || []).map((t) =>
-        t.id === taskId ? {...t, status: 'duraklatildi', updatedAt: Date.now()} : t,
-      ),
-    }));
-  }, []);
+    updateCloudTask(taskId,task=>({...task,status:'duraklatildi',pausedByUser:true,updatedAt:Date.now()}));
+  },[updateCloudTask]);
 
   const handleBoostResearchPriority = useCallback((taskId: string) => {
-    setState((prev) => ({
-      ...prev,
-      researchTasks: (prev.researchTasks || []).map((t) =>
-        t.id === taskId ? {...t, priority: Math.min(5, t.priority + 1), updatedAt: Date.now()} : t,
-      ),
-    }));
-  }, []);
+    updateCloudTask(taskId,task=>({...task,priority:Math.min(5,task.priority+1),updatedAt:Date.now()}));
+  },[updateCloudTask]);
 
   const handleDeleteResearchTask = useCallback((taskId: string) => {
-    setState((prev) => ({
-      ...prev,
-      researchTasks: (prev.researchTasks || []).filter((t) => t.id !== taskId),
-    }));
-  }, []);
-
-  // Opt-in browser-open scheduler (honestly runs only while tab is open)
-  useEffect(() => {
-    if (!autoRunEnabled || runningTaskId) return;
-    const timer = window.setTimeout(() => {
-      const nextTask = getNextRunnableTask(stateRef.current);
-      if (nextTask) {
-        void handleRunResearchStep(nextTask.id);
-      }
-    }, 8_000);
-    return () => window.clearTimeout(timer);
-  }, [autoRunEnabled, runningTaskId, handleRunResearchStep, state.researchTasks]);
+    updateCloudTask(taskId,task=>({...task,status:'iptal',pausedByUser:true,cancelledAt:Date.now(),updatedAt:Date.now()}));
+  },[updateCloudTask]);
 
   // Koza 4.0 TR/EN Language handlers
   const handleAddVocabulary = useCallback(
@@ -692,9 +725,7 @@ export default function App() {
             isDark={isDark}
             backendHealth={backendHealth}
             runningTaskId={runningTaskId}
-            autoRunEnabled={autoRunEnabled}
             requestedMode={tasksMode}
-            onToggleAutoRun={() => setAutoRunEnabled((v) => !v)}
             onCreateTask={handleCreateResearchTask}
             onPlanAutonomous10={handlePlanAutonomous10}
             onRunTaskStep={handleRunResearchStep}
@@ -772,7 +803,7 @@ export default function App() {
 
       <footer className="hidden md:block border-t border-slate-200 dark:border-slate-800/80">
         <div className="max-w-[1400px] mx-auto px-6 py-3 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-          <span>Koza 4.5 · Çok ajanlı orkestrasyon · Yerel 5 katmanlı hafıza · Anahtarsız açık araştırma</span>
+          <span>Koza 4.6 · Çok ajanlı orkestrasyon · Yerel 5 katmanlı hafıza · Anahtarsız açık araştırma</span>
           <button
             type="button"
             onClick={() => setIsDark((d) => !d)}

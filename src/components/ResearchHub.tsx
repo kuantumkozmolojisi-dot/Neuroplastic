@@ -47,6 +47,7 @@ const STATUS_LABELS: Record<ResearchTask['status'], string> = {
   duraklatildi: 'Duraklatıldı',
   tamamlandi: 'Tamamlandı',
   hata: 'Bağlantı Hatası',
+  iptal: 'İptal edildi',
 };
 
 export function ResearchHub({
