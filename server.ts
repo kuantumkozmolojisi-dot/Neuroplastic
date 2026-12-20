@@ -93,8 +93,8 @@ async function runOneBackgroundTick(): Promise<{ran: boolean; summary: string}> 
         sources: completedTask.sources.map((source) => ({id: source.id, title: source.title, url: source.url, excerpt: source.excerpt})),
       });
       if (modelResult.content) {
-        completedTask.synthesizedSummary = [completedTask.synthesizedSummary, modelResult.content].filter(Boolean).join('\\n\\n');
-        appendEventLog(serverState, 'info', 'ModelAdapter', `\\"${completedTask.topic}\\" için ${modelResult.model || 'harici model'} kaynak temelli taslak üretti; taslak doğrulanmış bilgi değildir.`);
+        completedTask.synthesizedSummary = [completedTask.synthesizedSummary, modelResult.content].filter(Boolean).join('\n\n');
+        appendEventLog(serverState, 'info', 'ModelAdapter', `"${completedTask.topic}" için ${modelResult.model || 'harici model'} kaynak temelli taslak üretti; taslak doğrulanmış bilgi değildir.`);
       } else if (modelResult.available && modelResult.error) {
         appendEventLog(serverState, 'warn', 'ModelAdapter', `Model sentezi başarısız: ${modelResult.error.slice(0, 180)}`);
       }
