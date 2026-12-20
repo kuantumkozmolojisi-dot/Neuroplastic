@@ -442,13 +442,6 @@ export function computeTopicRelevance(query: string, source: WebSourceRecord): n
     score += Math.round((excerptMatches / qTokens.length) * 28);
   }
 
-  // Prevent short Turkish concepts from matching unrelated acronym papers.
-  const trimmedQ = query.trim();
-  if (trimmedQ.length >= 2 && trimmedQ.length <= 10 && !/^[A-ZÇĞİÖŞÜ0-9]+$/.test(trimmedQ)) {
-    const rawUpperHit = new RegExp(`\\\\b${trimmedQ.toUpperCase()}\\\\b`).test(source.title);
-    if (rawUpperHit && source.adapter !== 'wikipedia_tr' && titleMatches === 0) score -= 45;
-  }
-
   if (source.adapter === 'wikipedia_tr' && titleMatches > 0) score += 12;
   if (titleMatches === 0) score = Math.min(score, 35);
   if (source.depth === 'baslik_ozet' && source.excerpt.length < 140) score -= 10;
