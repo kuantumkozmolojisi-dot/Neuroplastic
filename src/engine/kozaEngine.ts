@@ -40,6 +40,12 @@ import {
   getSeedCorpus,
 } from './seedKnowledge';
 import {KNOWLEDGE_PACKS} from './extensionPacks';
+import {
+  applyHebbianPlasticity,
+  buildLiveMindTrace,
+  detectPreferredStyleCommand,
+  inferEdgePolarity,
+} from './mindEngine';
 import {detectContradictions, runBenchmarkEvaluation} from './labEngine';
 
 export const STORAGE_KEY = 'koza_autonomous_mind_v1';
@@ -140,11 +146,21 @@ export function normalizeLoadedState(parsed: Partial<KozaMemoryState>): KozaMemo
       revisions: Array.isArray(v.revisions) ? v.revisions : [],
       sourceLabel: v.sourceLabel || (v.origin === 'cekirdek' ? 'Çekirdek sözlük' : 'Kullanıcı'),
       verificationStatus: v.verificationStatus || 'hipotez',
+      memoryStrength:
+        typeof v.memoryStrength === 'number'
+          ? v.memoryStrength
+          : v.verificationStatus === 'dogrulandi'
+            ? 0.72
+            : 0.42,
+      firingThreshold: typeof v.firingThreshold === 'number' ? v.firingThreshold : 0.35,
     };
   }
   const edges: SynapticEdge[] = (parsed.edges || []).map((e) => ({
     ...e,
     myelination: typeof e.myelination === 'number' ? e.myelination : Math.min(0.95, 0.25 + e.weight * 0.6),
+    polarity: e.polarity ?? inferEdgePolarity(e),
+    decayRate: typeof e.decayRate === 'number' ? e.decayRate : 0.08,
+    strengthHistory: Array.isArray(e.strengthHistory) ? e.strengthHistory : [],
     verificationStatus: e.verificationStatus || 'hipotez',
     sourceLabel: e.sourceLabel || (e.origin === 'cekirdek' ? 'Çekirdek sözlük' : 'Kullanıcı'),
     reviewIntervalHours: typeof e.reviewIntervalHours === 'number' ? e.reviewIntervalHours : 6,
@@ -169,6 +185,9 @@ export function normalizeLoadedState(parsed: Partial<KozaMemoryState>): KozaMemo
     installedPacks: Array.isArray(parsed.installedPacks) ? parsed.installedPacks : [],
     errorsCorrectedCount: typeof parsed.errorsCorrectedCount === 'number' ? parsed.errorsCorrectedCount : 0,
     lastReferentId: parsed.lastReferentId ?? null,
+    preferredStyle: parsed.preferredStyle || 'dengeli',
+    lastMindTrace: parsed.lastMindTrace ?? null,
+    lastPrunedCount: typeof parsed.lastPrunedCount === 'number' ? parsed.lastPrunedCount : 0,
     recentPulses: [],
   };
 }
@@ -1518,6 +1537,54 @@ export function processUserInput(prevState: KozaMemoryState, rawInput: string): 
   state.recentPulses = emittedPulses.slice(0, 40);
 
   const afterEvo = computeEvolution(state);
+  const confidenceVal = Number(
+    Math.min(
+      0.99,
+      (tokenAnalyses.filter((t) => t.matchedId).length / Math.max(1, tokenAnalyses.length)) * 0.65 +
+        (recalledFromMemory ? 0.25 : 0.1) +
+        afterEvo.stageIndex * 0.025,
+    ).toFixed(2),
+  );
+
+  // Koza 3.0: Respect explicit user communication style preference
+  const styleCmd = detectPreferredStyleCommand(input);
+  if (styleCmd) {
+    state.preferredStyle = styleCmd;
+  }
+  const finalReply =
+    state.preferredStyle === 'kisa' && replyText.length > 150
+      ? replyText.split(/(?<=[.!?])\s+/)[0] || replyText
+      : replyText;
+
+  // Koza 3.0: Apply Hebbian co-activation plasticity (never promotes truth!)
+  const {strengthenedEdges: hebbianCount} = applyHebbianPlasticity(
+    state,
+    activated.slice(0, 6).map((a) => a.id),
+    now,
+  );
+
+  // Ensure every edge has accurate polarity
+  for (const e of state.edges) {
+    if (e.polarity === undefined) {
+      e.polarity = inferEdgePolarity(e);
+    }
+  }
+
+  // Koza 3.0: Build real 5-layer Live Mind Trace straight from engine execution
+  state.lastMindTrace = buildLiveMindTrace({
+    input,
+    intentLabel,
+    tokens: tokenAnalyses,
+    activatedConcepts: activated.slice(0, 8),
+    learnedItems,
+    state,
+    recalledFromMemory,
+    confidence: confidenceVal,
+    contradictionAlert,
+    resolvedPronounLabel: resolvedPronoun?.matchedLabel || undefined,
+    hebbianCount,
+  });
+
   const trace: ComprehensionTrace = {
     intent,
     intentLabel,
@@ -1525,14 +1592,7 @@ export function processUserInput(prevState: KozaMemoryState, rawInput: string): 
     activatedConcepts: activated.slice(0, 6),
     learnedItems,
     moodAfter: state.mood,
-    confidence: Number(
-      Math.min(
-        0.99,
-        (tokenAnalyses.filter((t) => t.matchedId).length / Math.max(1, tokenAnalyses.length)) * 0.65 +
-          (recalledFromMemory ? 0.25 : 0.1) +
-          afterEvo.stageIndex * 0.025,
-      ).toFixed(2),
-    ),
+    confidence: confidenceVal,
     stageAtTime: afterEvo.stage,
     usedRuleId,
     taughtEdgeIds,
@@ -1546,7 +1606,7 @@ export function processUserInput(prevState: KozaMemoryState, rawInput: string): 
   state.messages.push({
     id: makeId('koza'),
     role: 'koza',
-    text: replyText,
+    text: finalReply,
     timestamp: Date.now(),
     trace,
     feedback: null,

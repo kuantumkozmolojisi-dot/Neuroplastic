@@ -12,6 +12,12 @@ import {
   recordEdgeReview,
   runBenchmarkEvaluation,
 } from './labEngine';
+import {
+  applyHebbianPlasticity,
+  applySynapticPruning,
+  computeCuriosityQueue,
+  inferEdgePolarity,
+} from './mindEngine';
 
 export interface SelfTestResult {
   id: string;
@@ -159,6 +165,82 @@ export function runEngineSelfTests(): SelfTestResult[] {
     });
   } catch (err) {
     results.push({id: 't-merge', name: 'Tekrarlı kayıt birleştirme', passed: false, detail: String(err)});
+  }
+
+  // Test 9: Hebbian plasticity strengthens weight WITHOUT promoting truth
+  try {
+    let s = createBlankState();
+    s = addManualRelation(s, 'yildiz', 'relates_to', 'isik');
+    s.edges[0].verificationStatus = 'hipotez';
+    const beforeW = s.edges[0].weight;
+    applyHebbianPlasticity(s, [s.edges[0].source, s.edges[0].target]);
+    const passed = s.edges[0].weight >= beforeW && s.edges[0].verificationStatus === 'hipotez';
+    results.push({
+      id: 't-hebbian',
+      name: 'Hebbian güçlendirme (doğruluk iddiası olmadan)',
+      passed,
+      detail: passed
+        ? `Bağ ağırlığı ${beforeW} → ${s.edges[0].weight}; durum hâlâ hipotez.`
+        : 'Hebbian güncellemesi veya doğrulama sınırı hatalı.',
+    });
+  } catch (err) {
+    results.push({id: 't-hebbian', name: 'Hebbian güçlendirme', passed: false, detail: String(err)});
+  }
+
+  // Test 10: Inhibitory polarity and controlled pruning protect verified memories
+  try {
+    let s = createBlankState();
+    s = addManualRelation(s, 'sicak', 'opposite', 'soguk');
+    s = addManualRelation(s, 'su', 'is_a', 'sivi');
+    s.edges[1].verificationStatus = 'dogrulandi';
+    const weakEdgeId = 'weak-inferred-test';
+    s.edges.push({
+      id: weakEdgeId,
+      source: s.edges[1].source,
+      target: s.edges[0].target,
+      relation: 'inferred',
+      weight: 0.16,
+      reinforcements: 1,
+      myelination: 0.15,
+      origin: 'cikarim',
+      verificationStatus: 'hipotez',
+      sourceLabel: 'Test çıkarım',
+      reviewIntervalHours: 6,
+      easeFactor: 2.5,
+      nextReviewAt: Date.now(),
+      correctStreak: 0,
+      lapses: 0,
+      createdAt: Date.now() - 100_000_000,
+      lastActivatedAt: Date.now() - 100_000_000,
+    });
+    const inhibPol = inferEdgePolarity(s.edges[0]);
+    const pruned = applySynapticPruning(s, {forceDecayAllUnverified: true});
+    const verifiedSurvived = pruned.state.edges.some((e) => e.id === s.edges[1].id);
+    const weakRemoved = !pruned.state.edges.some((e) => e.id === weakEdgeId);
+    results.push({
+      id: 't-inhibition-prune',
+      name: 'İnhibitör kutup ve kontrollü sinaptik budama',
+      passed: inhibPol === -1 && verifiedSurvived && weakRemoved,
+      detail: `İnhibitör: ${inhibPol}, doğrulanan korundu: ${verifiedSurvived}, zayıf bağ budandı: ${weakRemoved}.`,
+    });
+  } catch (err) {
+    results.push({id: 't-inhibition-prune', name: 'İnhibisyon ve budama', passed: false, detail: String(err)});
+  }
+
+  // Test 11: Curiosity engine + real 5-layer Live Mind Trace
+  try {
+    let s = createInitialState();
+    s = processUserInput(s, 'kelebek');
+    const curiosity = computeCuriosityQueue(s);
+    const hasFiveLayers = s.lastMindTrace?.layers.length === 5;
+    results.push({
+      id: 't-curiosity-trace',
+      name: 'Merak motoru ve 5 katmanlı canlı zihin izleme',
+      passed: hasFiveLayers && curiosity.length > 0,
+      detail: `${s.lastMindTrace?.layers.length || 0} katman izlendi, ${curiosity.length} merak maddesi bulundu.`,
+    });
+  } catch (err) {
+    results.push({id: 't-curiosity-trace', name: 'Merak ve zihin izleme', passed: false, detail: String(err)});
   }
 
   return results;

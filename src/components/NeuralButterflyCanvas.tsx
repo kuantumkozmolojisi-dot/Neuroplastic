@@ -1,7 +1,7 @@
 import {useEffect, useRef} from 'react';
 import {ConceptNode, KozaMemoryState, NeuralPulseEvent, StageId} from '../engine/types';
 
-export type GraphFilter = 'all' | 'learned' | 'inferred' | 'active';
+export type GraphFilter = 'all' | 'learned' | 'inferred' | 'active' | 'conflict';
 
 interface NeuralButterflyCanvasProps {
   state: KozaMemoryState;
@@ -726,6 +726,11 @@ export function NeuralButterflyCanvas({
               (e) => e.origin === 'cikarim' && (e.source === n.id || e.target === n.id),
             );
           }
+          if (filt === 'conflict') {
+            return st.edges.some(
+              (e) => e.verificationStatus === 'celiskili' && (e.source === n.id || e.target === n.id),
+            );
+          }
           if (filt === 'active') {
             return activeSet.has(n.id) || st.lastSignalIds.includes(n.id) || n.id === selId || n.burst > 0.1;
           }
@@ -738,6 +743,7 @@ export function NeuralButterflyCanvas({
           const b = nodeMap.get(e.target);
           if (!a || !b) continue;
           if (filt === 'inferred' && e.origin !== 'cikarim') continue;
+          if (filt === 'conflict' && e.verificationStatus !== 'celiskili') continue;
           if (filt === 'learned' && !isNodeVisible(a) && !isNodeVisible(b)) continue;
 
           const highlighted =

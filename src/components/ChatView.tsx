@@ -18,7 +18,9 @@ import {
   TokenAnalysis,
 } from '../engine/types';
 import {MOOD_LABELS, previewInputActivation} from '../engine/kozaEngine';
+import {RESPONSE_STYLE_LABELS} from '../engine/mindEngine';
 import {NeuralButterflyCanvas} from './NeuralButterflyCanvas';
+import {LiveMindTracePanel} from './LiveMindTracePanel';
 
 interface SpeechRecognitionAlternativeLike {
   transcript: string;
@@ -556,26 +558,17 @@ export function ChatView({
           </div>
         </div>
 
-        {/* Compact numeric summary */}
-        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#10151E] p-5 grid grid-cols-3 gap-4 text-center">
-          <div>
-            <div className="font-mono tabular-nums text-xl font-semibold text-slate-900 dark:text-slate-100">
-              {Object.keys(state.concepts).length}
-            </div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Kavram</div>
+        {/* Compact Real 5-Layer Live Mind Trace */}
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#10151E] p-5">
+          <div className="flex items-center justify-between gap-2 mb-3">
+            <h3 className="font-display text-base font-semibold text-slate-900 dark:text-slate-100">
+              Canlı Zihin İzleme
+            </h3>
+            <span className="text-[11px] font-mono text-slate-500 dark:text-slate-400">
+              Üslup: {RESPONSE_STYLE_LABELS[state.preferredStyle || 'dengeli']}
+            </span>
           </div>
-          <div className="border-x border-slate-200 dark:border-slate-800">
-            <div className="font-mono tabular-nums text-xl font-semibold text-slate-900 dark:text-slate-100">
-              {state.edges.length}
-            </div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Bağlantı</div>
-          </div>
-          <div>
-            <div className="font-mono tabular-nums text-xl font-semibold text-slate-900 dark:text-slate-100">
-              {state.totalEpochs}
-            </div>
-            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">Eğitim</div>
-          </div>
+          <LiveMindTracePanel trace={state.lastMindTrace} compact />
         </div>
       </aside>
     </div>

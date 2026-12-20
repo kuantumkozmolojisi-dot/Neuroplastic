@@ -1,11 +1,9 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
-  Activity,
-  Database,
+  Brain,
   FlaskConical,
   MessageSquare,
   Moon,
-  Network,
   Sun,
 } from 'lucide-react';
 import {
@@ -38,6 +36,7 @@ import {
   resolveContradiction,
   runBenchmarkEvaluation,
 } from './engine/labEngine';
+import {applySynapticPruning} from './engine/mindEngine';
 import {
   createMemorySnapshot,
   deleteMemorySnapshot,
@@ -46,24 +45,19 @@ import {
   restoreMemorySnapshot,
   saveStateToIndexedDB,
 } from './engine/memoryDb';
-import {foldTurkish} from './engine/turkishNlp';
-import {KozaMemoryState, MemorySnapshotMeta, RelationType} from './engine/types';
+import {CuriosityItem, KozaMemoryState, MemorySnapshotMeta, RelationType} from './engine/types';
+import {MindHub} from './components/MindHub';
 import {ChatView} from './components/ChatView';
-import {GraphView} from './components/GraphView';
-import {LabView} from './components/LabView';
-import {MemoryView} from './components/MemoryView';
-import {EvolutionView} from './components/EvolutionView';
+import {LearningHub, LearningSubTab} from './components/LearningHub';
 import {PWAInstallButton} from './components/PWAInstallButton';
 import {OfflineIndicator} from './components/OfflineIndicator';
 
-type TabId = 'sohbet' | 'ag' | 'lab' | 'hafiza' | 'evrim';
+type TabId = 'zihin' | 'sohbet' | 'ogrenme';
 
-const NAV_ITEMS: Array<{id: TabId; label: string; icon: typeof MessageSquare}> = [
+const NAV_ITEMS: Array<{id: TabId; label: string; icon: typeof Brain}> = [
+  {id: 'zihin', label: 'Zihin', icon: Brain},
   {id: 'sohbet', label: 'Sohbet', icon: MessageSquare},
-  {id: 'ag', label: 'Zihin Ağı', icon: Network},
-  {id: 'lab', label: 'Laboratuvar', icon: FlaskConical},
-  {id: 'hafiza', label: 'Hafıza', icon: Database},
-  {id: 'evrim', label: 'Evrim', icon: Activity},
+  {id: 'ogrenme', label: 'Öğrenme', icon: FlaskConical},
 ];
 
 function speakTurkish(text: string) {
@@ -86,7 +80,8 @@ function speakTurkish(text: string) {
 export default function App() {
   const [state, setState] = useState<KozaMemoryState>(() => loadState());
   const [snapshots, setSnapshots] = useState<MemorySnapshotMeta[]>([]);
-  const [activeTab, setActiveTab] = useState<TabId>('sohbet');
+  const [activeTab, setActiveTab] = useState<TabId>('zihin');
+  const [learningSubTab, setLearningSubTab] = useState<LearningSubTab>('lab');
   const [isDark, setIsDark] = useState<boolean>(() => {
     try {
       const saved = localStorage.getItem('koza_theme');
@@ -119,7 +114,6 @@ export default function App() {
         stateRef.current = normalized;
         setState(normalized);
       } else {
-        // Migrate initial/localStorage state into IndexedDB
         await saveStateToIndexedDB(stateRef.current);
       }
       setSnapshots(snaps);
@@ -178,15 +172,6 @@ export default function App() {
     });
   }, []);
 
-  const handleQuickLearnWord = useCallback((word: string): string | null => {
-    const clean = word.trim();
-    if (!clean) return null;
-    lastActivityRef.current = Date.now();
-    const id = foldTurkish(clean);
-    setState((prev) => processUserInput(prev, clean));
-    return id || null;
-  }, []);
-
   const handleFireWave = useCallback((conceptId: string) => {
     lastActivityRef.current = Date.now();
     setState((prev) => fireConceptWave(prev, conceptId));
@@ -213,6 +198,32 @@ export default function App() {
     lastActivityRef.current = Date.now();
     setState((prev) => runSelfTrainingEpochs(prev, 5).state);
   }, []);
+
+  const handleRunPruning = useCallback(() => {
+    lastActivityRef.current = Date.now();
+    const res = applySynapticPruning(stateRef.current, {forceDecayAllUnverified: true});
+    stateRef.current = res.state;
+    setState(res.state);
+    return {decayedCount: res.decayedCount, prunedCount: res.prunedCount};
+  }, []);
+
+  const handleNavigateCuriosity = useCallback(
+    (item: CuriosityItem) => {
+      if (item.actionType === 'lab') {
+        setLearningSubTab('lab');
+        setActiveTab('ogrenme');
+      } else if (item.actionType === 'research') {
+        setLearningSubTab('hafiza');
+        setActiveTab('ogrenme');
+      } else {
+        setActiveTab('sohbet');
+        if (item.suggestedPrompt) {
+          handleSendMessage(item.suggestedPrompt);
+        }
+      }
+    },
+    [handleSendMessage],
+  );
 
   const handleRunBenchmark = useCallback(() => {
     lastActivityRef.current = Date.now();
@@ -380,17 +391,18 @@ export default function App() {
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F6F8FB] text-[#0F172A] dark:bg-[#090C11] dark:text-[#E6ECF5] transition-colors">
-      <header className="sticky top-0 z-30 h-14 border-b border-slate-200 dark:border-slate-800/90 bg-[#F6F8FB]/90 dark:bg-[#090C11]/90 backdrop-blur-md">
+      {/* Clean 3-zone Top Bar: Wordmark · 3 Streamlined Hubs · 1 Action */}
+      <header className="sticky top-0 z-30 h-14 border-b border-slate-200 dark:border-slate-800/90 bg-[#F6F8FB]/95 dark:bg-[#090C11]/95">
         <div className="max-w-[1400px] mx-auto h-full px-4 md:px-6 flex items-center justify-between gap-8">
           <button
             type="button"
-            onClick={() => setActiveTab('sohbet')}
+            onClick={() => setActiveTab('zihin')}
             className="font-display text-xl font-semibold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0 cursor-pointer"
           >
             Koza
           </button>
 
-          <nav className="hidden md:flex items-center gap-7 text-sm font-medium">
+          <nav className="hidden md:flex items-center gap-8 text-sm font-medium">
             {NAV_ITEMS.map((item) => {
               const active = activeTab === item.id;
               return (
@@ -424,6 +436,21 @@ export default function App() {
       </header>
 
       <main className="flex-1 max-w-[1400px] w-full mx-auto px-4 md:px-6 py-5 md:py-6 pb-24 md:pb-8 flex flex-col">
+        {activeTab === 'zihin' && (
+          <MindHub
+            state={state}
+            evolution={evolution}
+            isDark={isDark}
+            onAskOrTeach={handleSendMessage}
+            onAddRelation={handleAddRelation}
+            onFireWave={handleFireWave}
+            onDeleteConcept={handleDeleteConcept}
+            onDeleteEdge={handleDeleteEdge}
+            onRunQuickTrain={handleQuickTrain}
+            onRunPruning={handleRunPruning}
+            onNavigateCuriosity={handleNavigateCuriosity}
+          />
+        )}
         {activeTab === 'sohbet' && (
           <ChatView
             state={state}
@@ -437,22 +464,12 @@ export default function App() {
             onToggleVoice={handleToggleVoice}
           />
         )}
-        {activeTab === 'ag' && (
-          <GraphView
+        {activeTab === 'ogrenme' && (
+          <LearningHub
             state={state}
             evolution={evolution}
-            isDark={isDark}
-            onAddRelation={handleAddRelation}
-            onQuickLearnWord={handleQuickLearnWord}
-            onFireWave={handleFireWave}
-            onDeleteConcept={handleDeleteConcept}
-            onDeleteEdge={handleDeleteEdge}
-            onRunQuickTrain={handleQuickTrain}
-          />
-        )}
-        {activeTab === 'lab' && (
-          <LabView
-            state={state}
+            snapshots={snapshots}
+            requestedSubTab={learningSubTab}
             onRunBenchmark={handleRunBenchmark}
             onScanContradictions={handleScanContradictions}
             onResolveContradiction={handleResolveContradiction}
@@ -460,12 +477,6 @@ export default function App() {
             onAddBenchmark={handleAddBenchmark}
             onDeleteBenchmark={handleDeleteBenchmark}
             onRunSelfTrain={handleQuickTrain}
-          />
-        )}
-        {activeTab === 'hafiza' && (
-          <MemoryView
-            state={state}
-            snapshots={snapshots}
             onBulkTeach={handleBulkTeach}
             onAddRelation={handleAddRelation}
             onInstallPack={handleInstallPack}
@@ -480,12 +491,6 @@ export default function App() {
             onCreateSnapshot={handleCreateSnapshot}
             onRestoreSnapshot={handleRestoreSnapshot}
             onDeleteSnapshot={handleDeleteSnapshot}
-          />
-        )}
-        {activeTab === 'evrim' && (
-          <EvolutionView
-            state={state}
-            evolution={evolution}
             onTriggerThought={handleTriggerThought}
           />
         )}
@@ -493,7 +498,7 @@ export default function App() {
 
       <footer className="hidden md:block border-t border-slate-200 dark:border-slate-800/80">
         <div className="max-w-[1400px] mx-auto px-6 py-3 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-          <span>Koza · Tamamen yerel, sıfır dış API · Dört katmanlı hafıza (IndexedDB)</span>
+          <span>Koza · Yerel dijital zihin · Sıfır dış API</span>
           <button
             type="button"
             onClick={() => setIsDark((d) => !d)}
@@ -507,7 +512,7 @@ export default function App() {
 
       <nav
         aria-label="Ana gezinme"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-14 pb-safe border-t border-slate-200 dark:border-slate-800 bg-[#F6F8FB]/95 dark:bg-[#090C11]/95 backdrop-blur-md grid grid-cols-5 items-center"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-14 pb-safe border-t border-slate-200 dark:border-slate-800 bg-[#F6F8FB]/95 dark:bg-[#090C11]/95 grid grid-cols-3 items-center"
       >
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
@@ -517,7 +522,7 @@ export default function App() {
               key={item.id}
               type="button"
               onClick={() => setActiveTab(item.id)}
-              className={`h-full flex flex-col items-center justify-center gap-0.5 text-[10px] font-medium transition-colors cursor-pointer ${
+              className={`h-full flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors cursor-pointer ${
                 active
                   ? 'text-[#D9822B] dark:text-[#E8A849]'
                   : 'text-slate-500 dark:text-slate-400'

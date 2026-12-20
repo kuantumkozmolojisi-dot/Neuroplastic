@@ -76,8 +76,17 @@ export interface ConceptNode {
   sourceLabel: string;
   verificationStatus: VerificationStatus;
   revisions: RevisionRecord[];
+  // Koza 3.0 biological-inspired neuron metrics
+  memoryStrength?: number; // 0..1 persistence from repeated verified recalls
+  firingThreshold?: number; // 0.1..0.9 activation required to relay signal
   createdAt: number;
   lastSeenAt: number;
+}
+
+export interface SynapseStrengthPoint {
+  timestamp: number;
+  weight: number;
+  reason: 'hebbian' | 'dogrulama' | 'budama' | 'inhibisyon' | 'ogrenme';
 }
 
 export interface SynapticEdge {
@@ -88,6 +97,10 @@ export interface SynapticEdge {
   weight: number;
   reinforcements: number;
   myelination: number;
+  // Koza 3.0 plasticity: +1 excitatory (pozitif), -1 inhibitory (negatif)
+  polarity?: 1 | -1;
+  decayRate?: number;
+  strengthHistory?: SynapseStrengthPoint[];
   origin: 'cekirdek' | 'kullanici' | 'cikarim' | 'egitim' | 'otomatik' | 'paket' | 'arastirma';
   verificationStatus: VerificationStatus;
   sourceLabel: string;
@@ -269,6 +282,45 @@ export interface EvolutionSnapshot {
   }>;
 }
 
+export type ResponseStyle = 'dengeli' | 'kisa' | 'detayli';
+
+export interface MindLayerTrace {
+  id: 'algi' | 'kavramsal' | 'hafiza' | 'dusunme' | 'denetim';
+  label: string;
+  detail: string;
+  itemCount: number;
+  active: boolean;
+}
+
+export interface LiveMindTrace {
+  input: string;
+  intentLabel: string;
+  timestamp: number;
+  layers: MindLayerTrace[];
+  activatedPath: Array<{
+    id: string;
+    label: string;
+    energy: number;
+    polarity: 1 | -1;
+  }>;
+  inhibitoryHits: string[];
+  verifiedSupportCount: number;
+  hypothesisCount: number;
+  confidence: number;
+}
+
+export interface CuriosityItem {
+  id: string;
+  kind: 'celiski' | 'bilgi_acigi' | 'sinanmamis' | 'dogrulanmamis';
+  title: string;
+  reason: string;
+  conceptLabel: string;
+  conceptId?: string;
+  priority: number;
+  actionType: 'chat' | 'lab' | 'research';
+  suggestedPrompt: string;
+}
+
 export interface MemorySnapshotMeta {
   id: string;
   label: string;
@@ -314,4 +366,8 @@ export interface KozaMemoryState {
   lastSignalIds: string[];
   lastSignalTimestamp: number;
   recentPulses: NeuralPulseEvent[];
+  // Koza 3.0 live mind telemetry & user style preference
+  lastMindTrace?: LiveMindTrace | null;
+  preferredStyle?: ResponseStyle;
+  lastPrunedCount?: number;
 }

@@ -2,6 +2,7 @@ import {AlertTriangle, BookMarked, CheckCircle2, Circle} from 'lucide-react';
 import {EvolutionSnapshot, KozaMemoryState, StageId} from '../engine/types';
 import {STAGE_META} from '../engine/kozaEngine';
 import {buildDailyJournal} from '../engine/labEngine';
+import {RESPONSE_STYLE_LABELS} from '../engine/mindEngine';
 import {CognitiveRadarChart} from './Charts';
 
 interface EvolutionViewProps {
@@ -317,19 +318,22 @@ export function EvolutionView({state, evolution, onTriggerThought}: EvolutionVie
         </section>
       </div>
 
-      {/* Zero-API & GitHub Pages Architecture Summary */}
-      <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#10151E] p-5 md:p-6">
-        <h3 className="font-display text-lg font-semibold text-slate-900 dark:text-slate-100">
-          Yerel Mimari ve GitHub Pages Dağıtımı
-        </h3>
-        <p className="mt-2 text-sm leading-relaxed text-slate-600 dark:text-slate-400 max-w-3xl">
-          Koza hiçbir dış API veya sunucu anahtarı kullanmaz; dört katmanlı hafıza IndexedDB
-          üzerinde sürümlü yedeklerle saklanır, öz-eğitim her döngüde bağımsız cevap testi ve
-          gerçek Brier hatasıyla ölçülür. Depoyu GitHub’a gönderdiğinizde dahili{' '}
-          <code className="font-mono text-xs text-slate-800 dark:text-slate-200">
-            .github/workflows/deploy.yml
-          </code>{' '}
-          uygulamayı GitHub Pages üzerinde yayına alır.
+      {/* Zero-API, Style Preference & Honest Architecture Summary */}
+      <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#10151E] p-5 md:p-6 space-y-2.5">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <h3 className="font-display text-lg font-semibold text-slate-900 dark:text-slate-100">
+            Yerel Mimari ve İletişim Tercihleri
+          </h3>
+          <span className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
+            Tercih edilen yanıt üslubu: {RESPONSE_STYLE_LABELS[state.preferredStyle || 'dengeli']} ·
+            Budanan bağ: {state.lastPrunedCount || 0}
+          </span>
+        </div>
+        <p className="text-sm leading-relaxed text-slate-600 dark:text-slate-400 max-w-3xl">
+          Koza hiçbir dış API veya bulut anahtarı kullanmaz; tüm kavram ağı, Hebbian ağırlık
+          güncellemeleri, inhibitör ayrım ve IndexedDB hafızası cihazınızda çalışır. Sohbette
+          “kısa cevap ver” veya “detaylı anlat” diyerek yanıt üslubunu değiştirebilirsiniz — bu bir
+          bilinç iddiası değil, açıkça kaydedilen bir kullanıcı tercihidir.
         </p>
       </section>
     </div>
