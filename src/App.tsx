@@ -773,7 +773,7 @@ export default function App() {
 
       <footer className="hidden md:block border-t border-slate-200 dark:border-slate-800/80">
         <div className="max-w-[1400px] mx-auto px-6 py-3 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-          <span>Koza 4.5 · Çok ajanlı orkestrasyon · Yerel 5 katmanlı hafıza · Anahtarsız açık araştırma</span>
+          <span>Koza 4.6 · Çok ajanlı orkestrasyon · Yerel 5 katmanlı hafıza · Anahtarsız açık araştırma</span>
           <button
             type="button"
             onClick={() => setIsDark((d) => !d)}
