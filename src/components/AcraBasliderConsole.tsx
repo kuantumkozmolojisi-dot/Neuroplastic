@@ -29,6 +29,10 @@ import {
   AutonomousKnowledgeTrace,
   KnowledgeCategory,
 } from '../engine/acra/types';
+import {
+  ACRA_AGENT_PROFILES,
+  SPECIALIST_CATALOG_ORDERED,
+} from '../engine/acra/acraAgentRegistry';
 
 interface AcraBasliderConsoleProps {
   memory: AcraMemoryState;
@@ -44,6 +48,10 @@ interface AcraBasliderConsoleProps {
 }
 
 const QUICK_SCENARIOS: Array<{label: string; prompt: string}> = [
+  {
+    label: 'Ayva nedir?',
+    prompt: 'Ayva nedir?',
+  },
   {
     label: 'Elma nedir?',
     prompt: 'Elma nedir?',
@@ -70,54 +78,6 @@ const QUICK_SCENARIOS: Array<{label: string; prompt: string}> = [
   {
     label: 'Kök Neden Analizi',
     prompt: 'Zemin ıslak, elektrik kesildi ve sunucu yavaşladı. Ne olmuş olabilir?',
-  },
-];
-
-const SPECIALIST_CATALOG = [
-  {
-    id: 'acra-uzman-sentez',
-    name: 'Sentez & Doğrudan Cevap Uzmanı',
-    scope: 'Araştırma ve bellek olgularını konu ilgisine göre ayıklar, gürültüyü temizler ve net yanıt üretir.',
-  },
-  {
-    id: 'acra-uzman-yuksek-mantik',
-    name: 'Yüksek Mantık & Eşdeğerlik Uzmanı',
-    scope: 'Karşıt olumlu yasalar, zincirleme kural boşluğu teşhisi ve karşı-örnek tutarlılık denetimi.',
-  },
-  {
-    id: 'acra-uzman-cumle',
-    name: 'Sözcük Doğrulama & Cümle İnşa Uzmanı',
-    scope: 'Sözcüklerin biçim/kök/eş-zıt anlam özdeşliğini doğrular ve Türkçe cümle kurmayı öğrenir.',
-  },
-  {
-    id: 'acra-uzman-mantik',
-    name: 'Mantık & Tutarlılık Uzmanı',
-    scope: 'Tümel/tikel kıyas, kural zinciri, Modus Tollens terslemesi ve seçenek eleme.',
-  },
-  {
-    id: 'acra-uzman-anlam',
-    name: 'Derin Anlam & Kavram Uzmanı',
-    scope: 'Semantik bellek bağlam taraması, eş anlam bağları ve varlık-ilişki haritası.',
-  },
-  {
-    id: 'acra-uzman-matematik',
-    name: 'Nicel Mantık & Denklem Uzmanı',
-    scope: 'Sıfır-eval aritmetik, lineer denklem (ax+b=c), orantı, yüzde ve istatistik.',
-  },
-  {
-    id: 'acra-uzman-strateji',
-    name: 'Kök Neden & Strateji Uzmanı',
-    scope: 'Belirti analizi, 3 katmanlı tanı sırası ve risk önleme adımları.',
-  },
-  {
-    id: 'acra-uzman-dilbilgisi',
-    name: 'A–Z Türkçe Dil Bilgisi Uzmanı',
-    scope: 'Hece, ses olayları, fiilimsi/olumsuzluk/çatı, kök-ek, cümle ögeleri ve imla.',
-  },
-  {
-    id: 'acra-uzman-python',
-    name: '5’li Python Mühendislik Ekibi',
-    scope: 'BFS/Yığın/Asal sentez, statik AST incelemesi, güvenlik denetimi ve test üretimi.',
   },
 ];
 
@@ -159,6 +119,7 @@ export function AcraBasliderConsole({
   const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
   const [showAgentPicker, setShowAgentPicker] = useState(false);
   const [showPipelineDetail, setShowPipelineDetail] = useState(false);
+  const [showGatekeeperDetail, setShowGatekeeperDetail] = useState(false);
   const [pickedAgentIds, setPickedAgentIds] = useState<string[]>([]);
   const [expandedAgentId, setExpandedAgentId] = useState<string | null>(null);
   const [copiedAnswer, setCopiedAnswer] = useState(false);
@@ -259,7 +220,7 @@ export function AcraBasliderConsole({
               Başlider Bilişsel Çekirdek
             </h1>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Bilmediğini dürüstçe söyler, webden araştırır, Depo + Çift Doğrulama ile 9 uzman birime dağıtır.
+              Her yanıt zorunlu olarak <span className="font-medium text-slate-700 dark:text-slate-200">Mizan-G v6.0</span> kapısından geçmeden verilmez; 10 adlandırılmış uzman ajan canlı iş birliği yapar.
             </p>
           </div>
 
@@ -269,7 +230,7 @@ export function AcraBasliderConsole({
               {id: 'depot' as const, label: 'Depo & Doğrulama', icon: PackageCheck},
               {id: 'blackboard' as const, label: 'Ortak Alan', icon: Activity},
               {id: 'memory' as const, label: 'Bellek', icon: Database},
-              {id: 'scope' as const, label: 'Uzmanlar (9)', icon: Layers},
+              {id: 'scope' as const, label: `Uzmanlar (${SPECIALIST_CATALOG_ORDERED.length})`, icon: Layers},
             ].map((t) => {
               const Icon = t.icon;
               const active = activeSubTab === t.id;
@@ -347,7 +308,7 @@ export function AcraBasliderConsole({
           {showAgentPicker && (
             <div className="pt-2 border-t border-slate-200/80 dark:border-slate-800/80 flex flex-wrap items-center gap-2 text-xs">
               <span className="text-slate-500 dark:text-slate-400 mr-1">Odak uzmanlar:</span>
-              {SPECIALIST_CATALOG.map((sp) => {
+              {SPECIALIST_CATALOG_ORDERED.filter((sp) => sp.id !== 'acra-ajan-kapici').map((sp) => {
                 const picked = pickedAgentIds.includes(sp.id);
                 return (
                   <button
@@ -360,7 +321,7 @@ export function AcraBasliderConsole({
                         : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:border-slate-400'
                     }`}
                   >
-                    {sp.name}
+                    {sp.codename} · {sp.version}
                   </button>
                 );
               })}
@@ -392,6 +353,49 @@ export function AcraBasliderConsole({
             ))}
           </div>
         </form>
+
+        {/* Live Named Agent Strip (Clean Typographic Roster) */}
+        <div className="px-5 py-2.5 md:px-6 border-t border-slate-200/80 dark:border-slate-800/80 bg-slate-50/40 dark:bg-[#0D121A] flex flex-wrap items-center justify-between gap-3 text-[11px]">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-slate-600 dark:text-slate-300">
+            <span className="font-semibold text-slate-900 dark:text-white inline-flex items-center gap-1.5">
+              {running ? (
+                <Loader2 className="w-3 h-3 animate-spin text-[#E8A849]" />
+              ) : (
+                <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
+              )}
+              <span>{running ? 'Ajanlar canlı çalışıyor' : 'Canlı Kadro'}</span>
+            </span>
+            {SPECIALIST_CATALOG_ORDERED.slice(0, 6).map((sp) => {
+              const engaged =
+                sp.id === 'acra-ajan-kapici' ||
+                activeSession?.specialistContributions.some((c) => c.agentId === sp.id);
+              return (
+                <span
+                  key={sp.id}
+                  className={`font-mono tabular-nums ${
+                    engaged
+                      ? 'text-slate-900 dark:text-white font-medium'
+                      : 'text-slate-400 dark:text-slate-500'
+                  }`}
+                >
+                  {sp.codename} {sp.version}
+                </span>
+              );
+            })}
+            <button
+              type="button"
+              onClick={() => setActiveSubTab('scope')}
+              className="text-[#0284C7] dark:text-[#7DD3FC] hover:underline cursor-pointer"
+            >
+              +{SPECIALIST_CATALOG_ORDERED.length - 6} ajan tümünü gör
+            </button>
+          </div>
+          {activeSession?.gatekeeper && (
+            <div className="font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
+              {activeSession.gatekeeper.codename} {activeSession.gatekeeper.version} · Kalite %{activeSession.gatekeeper.qualityScore}
+            </div>
+          )}
+        </div>
 
         {/* Clean 4-Layer Telemetry Strip */}
         <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-slate-200/80 dark:divide-slate-800/80 border-t border-slate-200/80 dark:border-slate-800/80 bg-slate-50/60 dark:bg-[#0B0F17] text-xs">
@@ -467,6 +471,86 @@ export function AcraBasliderConsole({
               <div className="p-5 md:p-6 bg-slate-50/70 dark:bg-[#0D121A] border-b border-slate-200/80 dark:border-slate-800/80 text-sm leading-relaxed text-slate-900 dark:text-slate-100 whitespace-pre-line">
                 {activeSession.finalAnswer}
               </div>
+
+              {/* Mandatory Gatekeeper Mizan-G v6.0 Inspection Band */}
+              {activeSession.gatekeeper && (
+                <div className="border-b border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-[#10151E]">
+                  <div className="px-5 py-3 md:px-6 flex flex-wrap items-center justify-between gap-3 text-xs">
+                    <div className="flex flex-wrap items-center gap-2 min-w-0">
+                      <ShieldCheck
+                        className={`w-4 h-4 shrink-0 ${
+                          activeSession.gatekeeper.verdict === 'reddedildi'
+                            ? 'text-rose-500'
+                            : 'text-emerald-500'
+                        }`}
+                      />
+                      <span className="font-semibold text-slate-900 dark:text-white">
+                        {activeSession.gatekeeper.codename} ({activeSession.gatekeeper.version}) Zorunlu Kapısı:
+                      </span>
+                      <span className="text-slate-600 dark:text-slate-300">
+                        {activeSession.gatekeeper.summary}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-3 shrink-0">
+                      <span className="font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
+                        Kalite %{activeSession.gatekeeper.qualityScore}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setShowGatekeeperDetail((v) => !v)}
+                        className="inline-flex items-center gap-1 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                      >
+                        <span>
+                          {showGatekeeperDetail ? 'Kapıyı Gizle' : '4 Kapı Denetimi'}
+                        </span>
+                        {showGatekeeperDetail ? (
+                          <ChevronUp className="w-3.5 h-3.5" />
+                        ) : (
+                          <ChevronDown className="w-3.5 h-3.5" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+
+                  {showGatekeeperDetail && (
+                    <div className="border-t border-slate-200/70 dark:border-slate-800/70 px-5 py-3 md:px-6 space-y-2.5 text-xs">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        {activeSession.gatekeeper.checks.map((chk, idx) => (
+                          <div key={idx} className="space-y-0.5">
+                            <div className="font-medium text-slate-900 dark:text-white flex items-center gap-1.5">
+                              {chk.passed ? (
+                                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                              ) : (
+                                <AlertCircle className="w-3.5 h-3.5 text-amber-500 shrink-0" />
+                              )}
+                              <span>{chk.checkName}</span>
+                            </div>
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400 pl-5">
+                              {chk.detail}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                      {activeSession.gatekeeper.rejectedFragments.length > 0 && (
+                        <div className="pt-2 border-t border-slate-200/60 dark:border-slate-800/60 space-y-1 text-[11px] text-amber-700 dark:text-amber-300">
+                          <div className="font-semibold">Elenen Bozuk/Konu Dışı Parçalar:</div>
+                          {activeSession.gatekeeper.rejectedFragments.map((rf, i) => (
+                            <div key={i}>• {rf}</div>
+                          ))}
+                        </div>
+                      )}
+                      {activeSession.gatekeeper.repairedSentences.length > 0 && (
+                        <div className="pt-2 border-t border-slate-200/60 dark:border-slate-800/60 space-y-1 text-[11px] text-sky-700 dark:text-sky-300">
+                          <div className="font-semibold">Onarılan Cümleler:</div>
+                          {activeSession.gatekeeper.repairedSentences.map((rs, i) => (
+                            <div key={i}>• {rs}</div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
 
               {/* Compact Collapsible Autonomous Gap & 5-Step Pipeline Summary */}
               {activeTrace &&
@@ -696,6 +780,9 @@ export function AcraBasliderConsole({
                 <div className="divide-y divide-slate-200/80 dark:divide-slate-800/80 text-xs">
                   {activeSession.specialistContributions.map((sp) => {
                     const isOpen = expandedAgentId === sp.agentId;
+                    const prof = ACRA_AGENT_PROFILES[sp.agentId];
+                    const versionTag = sp.version || prof?.version || 'v5.0';
+                    const roleTag = prof?.roleTitle || sp.domain;
                     return (
                       <div key={sp.agentId} className="p-4 space-y-1.5">
                         <button
@@ -704,10 +791,16 @@ export function AcraBasliderConsole({
                           className="w-full flex items-start justify-between gap-2 text-left cursor-pointer"
                         >
                           <div className="min-w-0">
-                            <div className="font-semibold text-slate-900 dark:text-white">
-                              {sp.agentName}
+                            <div className="font-semibold text-slate-900 dark:text-white flex flex-wrap items-baseline gap-x-2">
+                              <span>{sp.agentName}</span>
+                              <span className="font-mono text-[11px] font-normal text-[#0284C7] dark:text-[#7DD3FC]">
+                                {versionTag}
+                              </span>
                             </div>
                             <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                              {roleTag} · Güven %{Math.round(sp.confidence * 100)}
+                            </div>
+                            <div className="text-[11px] text-slate-600 dark:text-slate-300 mt-1">
                               {sp.summary}
                             </div>
                           </div>
@@ -1070,24 +1163,63 @@ export function AcraBasliderConsole({
       {activeSubTab === 'scope' && (
         <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#10151E] overflow-hidden">
           <div className="p-5 md:p-6">
-            <div className="flex items-center justify-between mb-4">
-              <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
-                9 Uzman Ajan + Depo & Çift Doğrulama Mimari Kapsamı
-              </h2>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-5 pb-3 border-b border-slate-200/80 dark:border-slate-800/80">
+              <div>
+                <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
+                  Adlandırılmış Yeni Nesil Ajan Kadrosu ({SPECIALIST_CATALOG_ORDERED.length} Aktif Birim)
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                  Her yanıt Mizan-G (v6.0) zorunlu kapısından geçer; her uzmanın kendi çalışma alanı ve sürümü vardır.
+                </p>
+              </div>
               <span className="font-mono text-xs text-emerald-600 dark:text-emerald-400 tabular-nums">
-                Tümü Aktif
+                Depo + Çift Doğrulama Aktif
               </span>
             </div>
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-4 text-xs">
-              {SPECIALIST_CATALOG.map((sp) => (
-                <div key={sp.id} className="flex items-start gap-2">
-                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0 mt-0.5" />
-                  <div className="space-y-0.5">
-                    <div className="font-semibold text-slate-900 dark:text-white">{sp.name}</div>
-                    <div className="text-slate-500 dark:text-slate-400 leading-relaxed">{sp.scope}</div>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-5 text-xs">
+              {SPECIALIST_CATALOG_ORDERED.map((sp) => {
+                const contributedCount = sessions.reduce(
+                  (acc, s) =>
+                    acc +
+                    (sp.id === 'acra-ajan-kapici'
+                      ? s.gatekeeper
+                        ? 1
+                        : 0
+                      : s.specialistContributions.some((c) => c.agentId === sp.id)
+                        ? 1
+                        : 0),
+                  0,
+                );
+                return (
+                  <div key={sp.id} className="flex items-start gap-2.5">
+                    <CheckCircle2
+                      className={`w-4 h-4 shrink-0 mt-0.5 ${
+                        sp.id === 'acra-ajan-kapici'
+                          ? 'text-[#E8A849]'
+                          : contributedCount > 0
+                            ? 'text-emerald-500'
+                            : 'text-slate-400'
+                      }`}
+                    />
+                    <div className="space-y-1 min-w-0">
+                      <div className="flex flex-wrap items-baseline gap-x-2">
+                        <span className="font-semibold text-slate-900 dark:text-white">
+                          {sp.name}
+                        </span>
+                        <span className="font-mono text-[11px] text-[#0284C7] dark:text-[#7DD3FC] tabular-nums">
+                          {sp.version}
+                        </span>
+                      </div>
+                      <div className="text-[11px] font-medium text-slate-500 dark:text-slate-400 tabular-nums">
+                        {sp.roleTitle} · {contributedCount} oturumda görev aldı
+                      </div>
+                      <div className="text-slate-600 dark:text-slate-300 leading-relaxed">
+                        {sp.scope}
+                      </div>
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </div>
         </section>

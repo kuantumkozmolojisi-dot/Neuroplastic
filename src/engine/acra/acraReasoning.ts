@@ -497,11 +497,36 @@ export function runInductiveEngine(params: {
   propositions: AcraProposition[];
   semanticMemory: AcraMemoryState['semantic'];
   cycle: number;
+  focusEntities?: string[];
+  suppressForDefinitionalQuery?: boolean;
 }): AcraInferenceRecord[] {
+  if (params.suppressForDefinitionalQuery) {
+    return [];
+  }
   const semanticPropIds = new Set(params.semanticMemory.facts.map((f) => f.id));
-  const allFacts = [...params.propositions, ...params.semanticMemory.facts].filter(
-    (p) => p.polarity === 1 && p.subject !== 'durum' && p.relation !== 'equals_value',
+  const focusSet = new Set((params.focusEntities || []).map((e) => foldTurkish(e)));
+  const isWebFact = (p: AcraProposition) =>
+    p.evidenceIds.some((id) => id.startsWith('src:') || id.startsWith('topic:'));
+
+  const inputDirectFacts = params.propositions.filter(
+    (p) =>
+      p.polarity === 1 &&
+      p.subject !== 'durum' &&
+      p.relation !== 'equals_value' &&
+      p.source === 'girdi' &&
+      !isWebFact(p),
   );
+  const relevantSemanticFacts = params.semanticMemory.facts.filter(
+    (p) =>
+      p.polarity === 1 &&
+      p.subject !== 'durum' &&
+      p.relation !== 'equals_value' &&
+      !isWebFact(p) &&
+      (focusSet.size === 0 ||
+        focusSet.has(foldTurkish(p.subject)) ||
+        focusSet.has(foldTurkish(p.object))),
+  );
+  const allFacts = [...inputDirectFacts, ...relevantSemanticFacts];
 
   const byPredicate = new Map<string, AcraProposition[]>();
   for (const f of allFacts) {
@@ -517,7 +542,7 @@ export function runInductiveEngine(params: {
   let seq = 1;
   for (const [predKey, group] of byPredicate.entries()) {
     if (group.length < 2) continue;
-    if (!group.some((g) => g.source === 'girdi')) continue;
+    if (!group.some((g) => g.source === 'girdi' && !isWebFact(g))) continue;
 
     const subjects = group.map((g) => g.subject).slice(0, 5);
     const [, predObj] = predKey.split('|');

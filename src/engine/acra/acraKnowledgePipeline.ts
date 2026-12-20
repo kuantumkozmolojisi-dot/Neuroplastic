@@ -4,7 +4,12 @@ import {WebSourceRecord} from '../types';
 import {runMultiSourceWebSearch} from '../webSearchAdapters';
 import {perceiveInput, normalizeEntityKey} from './acraPerception';
 import {runBasliderAcra} from './basliderCore';
-import {synthesizeTopicAnswer} from './acraLanguageSynthesis';
+import {
+  evaluateTurkishSentenceQuality,
+  synthesizeTopicAnswer,
+} from './acraLanguageSynthesis';
+import {ACRA_AGENT_PROFILES} from './acraAgentRegistry';
+import {runMandatoryAnswerGatekeeper} from './acraGatekeeper';
 import {
   AcraIgnoranceReport,
   AcraMemoryState,
@@ -21,17 +26,9 @@ export type WebSearchExecutor = (
   query: string,
 ) => Promise<{sources: WebSourceRecord[]; errors: string[]}>;
 
-const AGENT_NAMES: Record<string, string> = {
-  'acra-uzman-anlam': 'Derin Anlam & Kavram Uzmanı',
-  'acra-uzman-sentez': 'Sentez & Doğrudan Cevap Uzmanı',
-  'acra-uzman-mantik': 'Mantık & Tutarlılık Uzmanı',
-  'acra-uzman-yuksek-mantik': 'Yüksek Mantık & Eşdeğerlik Uzmanı',
-  'acra-uzman-matematik': 'Nicel Mantık & Denklem Uzmanı',
-  'acra-uzman-dilbilgisi': 'A–Z Türkçe Dil Bilgisi Uzmanı',
-  'acra-uzman-cumle': 'Sözcük Doğrulama & Cümle İnşa Uzmanı',
-  'acra-uzman-python': '5’li Python Mühendislik Ekibi',
-  'acra-uzman-strateji': 'Kök Neden & Strateji Uzmanı',
-};
+const AGENT_NAMES: Record<string, string> = Object.fromEntries(
+  Object.values(ACRA_AGENT_PROFILES).map((p) => [p.id, p.name]),
+);
 
 function makePipeId(prefix: string, n: number): string {
   return `${prefix}-${Date.now().toString(36)}-${n}`;
@@ -213,15 +210,22 @@ export function runDepotIntakeRouter(
   let seq = 1;
 
   for (const src of sources) {
-    const rawSentences = src.excerpt
+    // Protect common taxonomic/academic abbreviations & decimal numbers before sentence splitting
+    const protectedExcerpt = src.excerpt
+      .replace(/\b(Mill|L|Dr|Prof|vb|vs|ör|bkz|sf|st)\./gi, '$1§DOT§')
+      .replace(/(\d)\.(\d)/g, '$1§DOT§$2');
+    const rawSentences = protectedExcerpt
       .split(/(?<=[.!?])\s+|\n+/)
-      .map((s) => s.trim())
-      .filter(
-        (s) =>
-          s.length >= 18 &&
-          s.length <= 360 &&
-          !/baslikli akademik calisma|may refer to|anlam ayrimi/i.test(foldTurkish(s)),
-      )
+      .map((s) => s.replace(/§DOT§/g, '.').trim())
+      .filter((s) => {
+        if (s.length < 18 || s.length > 360) return false;
+        const f = foldTurkish(s);
+        if (/baslikli akademik calisma|may refer to|anlam ayrimi/i.test(f)) return false;
+        // Drop bare verbless parenthetical titles like "Ayva (Cydonia oblonga)." before storing
+        const qCheck = evaluateTurkishSentenceQuality(s, topic);
+        if (qCheck.isFragment && !qCheck.repairedSentence) return false;
+        return true;
+      })
       .slice(0, 5);
 
     for (const sent of rawSentences) {
@@ -229,16 +233,25 @@ export function runDepotIntakeRouter(
       const perc = perceiveInput(sent);
 
       const topicTag = `topic:${conceptKey || normalizeEntityKey(src.title)}`;
-      // Ensure definitional sentences about the researched topic carry an explicit grounded proposition
-      const extractedProps: AcraProposition[] = perc.propositions.map((p, idx) => ({
-        ...p,
-        id: makePipeId(`dprop-${seq}`, idx),
-        evidenceIds: [`src:${src.id}`, src.url, topicTag],
-        confidence: Number(Math.min(0.95, Math.max(0.65, src.credibilityScore / 100)).toFixed(2)),
-      }));
+      const extractedProps: AcraProposition[] = perc.propositions
+        .filter((p) => {
+          // Keep full contradiction-detection triples, but replace broken chopped rawText with full sentence
+          return p.subject && p.object;
+        })
+        .map((p, idx) => {
+          const pVerdict = evaluateTurkishSentenceQuality(p.rawText, topic);
+          return {
+            ...p,
+            rawText: pVerdict.isValid ? p.rawText : sent,
+            id: makePipeId(`dprop-${seq}`, idx),
+            evidenceIds: [`src:${src.id}`, src.url, topicTag],
+            confidence: Number(Math.min(0.95, Math.max(0.65, src.credibilityScore / 100)).toFixed(2)),
+          };
+        });
 
-      if (extractedProps.length === 0) {
-        extractedProps.push({
+      const hasFullSentenceProp = extractedProps.some((ep) => ep.rawText === sent);
+      if (extractedProps.length === 0 || !hasFullSentenceProp) {
+        extractedProps.unshift({
           id: makePipeId(`dprop-${seq}`, 99),
           subject: conceptKey || normalizeEntityKey(src.title),
           relation: 'definition_fact',
@@ -248,7 +261,7 @@ export function runDepotIntakeRouter(
           rawText: sent,
           source: 'girdi',
           evidenceIds: [`src:${src.id}`, src.url, topicTag],
-          confidence: Number(Math.min(0.92, Math.max(0.65, src.credibilityScore / 100)).toFixed(2)),
+          confidence: Number(Math.min(0.94, Math.max(0.68, src.credibilityScore / 100)).toFixed(2)),
           auditStatus: 'bekliyor',
         });
       }
@@ -378,9 +391,13 @@ export function verifyDepotDispatchesAndDeliver(
       pkt.assignedAgentName = finalAgentName;
     }
 
-    // Promote verified content with 'onaylandi' status
+    // Promote verified content with 'onaylandi' status & 'semantik_bellek' source
     for (const p of pkt.extractedPropositions) {
-      const approvedProp: AcraProposition = {...p, auditStatus: 'onaylandi'};
+      const approvedProp: AcraProposition = {
+        ...p,
+        source: 'semantik_bellek',
+        auditStatus: 'onaylandi',
+      };
       const key = `${approvedProp.subject}|${approvedProp.relation}|${foldTurkish(approvedProp.object)}|${approvedProp.polarity}`;
       if (!existingFactKeys.has(key)) {
         existingFactKeys.add(key);
@@ -388,7 +405,11 @@ export function verifyDepotDispatchesAndDeliver(
       }
     }
     for (const r of pkt.extractedRules) {
-      const approvedRule: AcraRule = {...r, auditStatus: 'onaylandi'};
+      const approvedRule: AcraRule = {
+        ...r,
+        source: 'semantik_bellek',
+        auditStatus: 'onaylandi',
+      };
       const rKey = foldTurkish(approvedRule.rawText);
       if (!existingRuleKeys.has(rKey)) {
         existingRuleKeys.add(rKey);
@@ -513,16 +534,31 @@ export async function runAutonomousKnowledgePipeline(
             memory: prevMemory,
           })
         : null;
-    const synthesized = syn ? syn.formattedAnswer : initialSession.finalAnswer;
+    const draftSynthesized = syn ? syn.formattedAnswer : initialSession.finalAnswer;
+    const gatePass = runMandatoryAnswerGatekeeper({
+      input: rawInput,
+      draftAnswer: draftSynthesized,
+      topicHint: topic,
+      perception: initialSession.perception,
+      inferences: initialSession.inferences,
+      hypotheses: initialSession.hypotheses,
+      audit: initialSession.audit,
+      memory: prevMemory,
+    });
+    const synthesized = gatePass.gatedAnswer;
+    const synthProfile = ACRA_AGENT_PROFILES['acra-uzman-sentez'];
     const memoryFinalSession = syn
       ? {
           ...initialSession,
           finalAnswer: synthesized,
+          gatekeeper: gatePass.gatekeeper,
           specialistContributions: [
             {
-              agentId: 'acra-uzman-sentez',
-              agentName: 'Sentez & Doğrudan Cevap Uzmanı',
-              domain: 'Anlam Sentezi & Net Yanıt',
+              agentId: synthProfile.id,
+              agentName: synthProfile.name,
+              codename: synthProfile.codename,
+              version: synthProfile.version,
+              domain: synthProfile.roleTitle,
               summary: `Semantik bellekteki ${matchedSemantic.length} doğrulanmış olgudan doğrudan yanıt kuruldu.`,
               proposedPropositions: [],
               proposedRules: [],
@@ -531,19 +567,23 @@ export async function runAutonomousKnowledgePipeline(
                 ...syn.keyPoints,
                 ...syn.exampleSentences.map((s) => `Örnek Cümle (${s.patternName}): "${s.sentence}"`),
               ],
-              confidence: 0.94,
+              confidence: 0.95,
               auditStatus: 'onaylandi' as const,
             },
             ...initialSession.specialistContributions,
           ],
         }
-      : initialSession;
+      : {
+          ...initialSession,
+          finalAnswer: synthesized,
+          gatekeeper: gatePass.gatekeeper,
+        };
 
     steps.push({
       step: 1,
-      actor: 'Başlider Çekirdek',
-      title: 'Yerel & Semantik Bellek Yeterli Bulundu',
-      detail: 'Dış araştırma gerekmeden doğrulanmış bellek ve Sentez Uzmanı ile net yanıt verildi.',
+      actor: `${synthProfile.codename} → ${gatePass.gatekeeper.codename}`,
+      title: 'Yerel Bellek & Zorunlu Kapı Onaylandı',
+      detail: `${gatePass.gatekeeper.summary}`,
       status: 'tamamlandi',
     });
 
@@ -693,15 +733,30 @@ export async function runAutonomousKnowledgePipeline(
         })
       : null;
 
-  const synthesizedKnowledgeAnswer = syn ? syn.formattedAnswer : finalSession.finalAnswer;
+  const draftKnowledgeAnswer = syn ? syn.formattedAnswer : finalSession.finalAnswer;
+  const gatePass = runMandatoryAnswerGatekeeper({
+    input: rawInput,
+    draftAnswer: draftKnowledgeAnswer,
+    topicHint: topic,
+    perception: finalSession.perception,
+    inferences: finalSession.inferences,
+    hypotheses: finalSession.hypotheses,
+    audit: finalSession.audit,
+    memory: finalMemoryWithLesson,
+  });
+  const synthesizedKnowledgeAnswer = gatePass.gatedAnswer;
+  finalSession.gatekeeper = gatePass.gatekeeper;
 
+  const synthProf = ACRA_AGENT_PROFILES['acra-uzman-sentez'];
   if (syn) {
     finalSession.specialistContributions = [
       {
-        agentId: 'acra-uzman-sentez',
-        agentName: 'Sentez & Doğrudan Cevap Uzmanı',
-        domain: 'Anlam Sentezi & Net Yanıt',
-        summary: `"${topic}" hakkında ${syn.relevantFactCount} ilgili olgu ayıklanıp net yanıt oluşturuldu.`,
+        agentId: synthProf.id,
+        agentName: synthProf.name,
+        codename: synthProf.codename,
+        version: synthProf.version,
+        domain: synthProf.roleTitle,
+        summary: `"${topic}" hakkında ${syn.relevantFactCount} tam cümle ayıklanıp net yanıt oluşturuldu.`,
         proposedPropositions: [],
         proposedRules: [],
         findings: [
@@ -709,7 +764,7 @@ export async function runAutonomousKnowledgePipeline(
           ...syn.keyPoints,
           ...syn.exampleSentences.map((s) => `Kurulan Örnek Cümle (${s.patternName}): "${s.sentence}"`),
         ],
-        confidence: 0.94,
+        confidence: 0.95,
         auditStatus: 'onaylandi',
       },
       ...finalSession.specialistContributions,
@@ -718,9 +773,9 @@ export async function runAutonomousKnowledgePipeline(
 
   steps.push({
     step: 5,
-    actor: `Sentez Uzmanı → ${targetAgentName}`,
-    title: 'Ajana Teslim Edildi & Net Cevap Sentezlendi',
-    detail: `${acceptedFacts.length} doğrulanmış olgu "${targetAgentName}" birimine ve Semantik Belleğe teslim edilip net yanıt üretildi.`,
+    actor: `${synthProf.codename} → ${gatePass.gatekeeper.codename}`,
+    title: 'Ajana Teslim Edildi & Zorunlu Kapıdan Geçti',
+    detail: `${acceptedFacts.length} doğrulanmış olgu "${targetAgentName}" birimine teslim edildi. ${gatePass.gatekeeper.summary}`,
     status: 'tamamlandi',
   });
 
@@ -743,6 +798,7 @@ export async function runAutonomousKnowledgePipeline(
     initialSession,
     finalSession: {
       ...finalSession,
+      gatekeeper: gatePass.gatekeeper,
       finalAnswer: synthesizedKnowledgeAnswer,
     },
   };

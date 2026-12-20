@@ -24,6 +24,8 @@ import {auditReasoningSession} from './acraAuditor';
 import {evaluateMetacognition} from './acraMetacognition';
 import {applyExperienceLearning} from './acraLearning';
 import {runAcraSpecialists} from './acraSpecialists';
+import {runMandatoryAnswerGatekeeper} from './acraGatekeeper';
+import {foldTurkish} from '../turkishNlp';
 
 function selectBestStrategy(
   strategies: AcraProceduralStrategy[],
@@ -152,10 +154,14 @@ export function runBasliderAcra(
     const ded = dedOut.inferences;
     dedOut.derivedRules.forEach((dr) => addRuleToBlackboard(board, dr));
 
+    const isDefQuery = /\b(nedir|kimdir|ne demektir|anlami ne|tanimla)\b/i.test(foldTurkish(input));
     const ind = runInductiveEngine({
       propositions: board.propositions,
       semanticMemory: prevMemory.semantic,
       cycle,
+      focusEntities: perception.entities,
+      suppressForDefinitionalQuery:
+        isDefQuery && perception.rules.length === 0 && perception.propositions.length <= 1,
     });
     const abd = runAbductiveEngine({
       propositions: board.propositions,
@@ -350,6 +356,18 @@ export function runBasliderAcra(
     answerParts.push(`Denetçi uyarısı: ${audit.summary}`);
   }
 
+  // 9. Mandatory Answer Gatekeeper (Mizan-G v6.0) — NO answer skips this check!
+  const {gatedAnswer, gatekeeper} = runMandatoryAnswerGatekeeper({
+    input,
+    draftAnswer: answerParts.join('\n'),
+    perception,
+    inferences: board.inferences,
+    hypotheses,
+    audit,
+    memory: nextMemory,
+  });
+  bus.publish(cyclesRun, 'denetci_karari', gatekeeper.agentName, gatekeeper.summary);
+
   return {
     sessionId,
     timestamp: Date.now(),
@@ -364,9 +382,10 @@ export function runBasliderAcra(
     novelConclusions,
     hypotheses,
     audit,
+    gatekeeper,
     metacognition,
     learningDelta,
-    finalAnswer: answerParts.join('\n'),
+    finalAnswer: gatedAnswer,
     overallConfidence,
     durationMs: Math.max(1, Date.now() - startedAt),
     memoryAfter: nextMemory,

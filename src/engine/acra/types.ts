@@ -122,6 +122,8 @@ export interface AcraEvent {
 export interface AcraSpecialistContribution {
   agentId: string;
   agentName: string;
+  codename?: string;
+  version?: string;
   domain: string;
   summary: string;
   proposedPropositions: AcraProposition[];
@@ -219,6 +221,26 @@ export interface AcraLearningDelta {
   note: string;
 }
 
+export interface AcraGatekeeperCheck {
+  checkName: string;
+  passed: boolean;
+  detail: string;
+}
+
+export interface AcraGatekeeperReport {
+  agentId: string;
+  agentName: string;
+  codename: string;
+  version: string;
+  verdict: 'onaylandi' | 'revize_edilip_onaylandi' | 'reddedildi';
+  revisionCount: number;
+  qualityScore: number;
+  checks: AcraGatekeeperCheck[];
+  rejectedFragments: string[];
+  repairedSentences: string[];
+  summary: string;
+}
+
 export interface AcraSessionResult {
   sessionId: string;
   timestamp: number;
@@ -233,6 +255,7 @@ export interface AcraSessionResult {
   novelConclusions: AcraInferenceRecord[];
   hypotheses: AcraHypothesis[];
   audit: AcraAuditReport;
+  gatekeeper: AcraGatekeeperReport;
   metacognition: AcraMetacognitionReport;
   learningDelta: AcraLearningDelta;
   finalAnswer: string;

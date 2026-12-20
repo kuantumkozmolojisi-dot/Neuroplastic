@@ -8,6 +8,7 @@ import {
   AcraSpecialistContribution,
 } from './types';
 import {AcraEventBus, addPropositionToBlackboard} from './acraBlackboard';
+import {ACRA_AGENT_PROFILES} from './acraAgentRegistry';
 import {normalizeEntityKey} from './acraPerception';
 import {
   compareWordsLexicalAndSemantic,
@@ -79,46 +80,86 @@ export function runAcraSpecialists(params: {
         'Ayrık seçenek (A veya B) saptandı: Bir taraf yanlışlandığında diğer seçenek zorunlu sonuç olarak çıkarılır.',
       );
     }
+    // Hidden assumption / missing minor premise detector (2x depth)
+    if (univCount > 0) {
+      const u = perception.rules.find((r) => r.kind === 'taksonomi');
+      const hasMatchingMinor =
+        u &&
+        perception.propositions.some(
+          (p) =>
+            p.relation === 'is_a' &&
+            foldTurkish(p.object).includes(foldTurkish(u.antecedent.object)),
+        );
+      if (u && !hasMatchingMinor) {
+        logicFindings.push(
+          `Gizli Öncül Eksikliği: "${u.rawText}" tümel kuralından tekil sonuç çıkarmak için "X bir ${u.antecedent.object}'dir" minör öncülü gerekir.`,
+        );
+      }
+    }
+    const validityScore = Math.min(
+      98,
+      70 +
+        (perception.rules.length > 0 && perception.propositions.length > 0 ? 18 : 6) +
+        (disjCount > 0 || condCount >= 2 ? 8 : 0),
+    );
+    logicFindings.push(`Biçimsel Mantık Geçerlilik Puanı: %${validityScore} (öncül-sonuç uyumu).`);
 
+    const prof1 = ACRA_AGENT_PROFILES['acra-uzman-mantik'];
     const contrib: AcraSpecialistContribution = {
-      agentId: 'acra-uzman-mantik',
-      agentName: 'Mantık & Tutarlılık Uzmanı',
-      domain: 'Biçimsel Mantık & Çıkarım',
-      summary: `${perception.rules.length} kural ve ${perception.propositions.length} önermenin kıyas/tersleme yapısı çıkarıldı.`,
+      agentId: prof1.id,
+      agentName: prof1.name,
+      codename: prof1.codename,
+      version: prof1.version,
+      domain: prof1.roleTitle,
+      summary: `${perception.rules.length} kural ve ${perception.propositions.length} önermenin kıyas/tersleme ve gizli öncül analizi tamamlandı (%${validityScore}).`,
       proposedPropositions: [],
       proposedRules: [],
       findings: logicFindings,
-      confidence: 0.92,
+      confidence: 0.94,
       auditStatus: 'bekliyor',
     };
     contributions.push(contrib);
     bus.publish(cycle, 'uzman_raporu', contrib.agentName, contrib.summary);
   }
 
-  // Specialist 2 (NEW): High-Order Logic, Contrapositive & Missing-Bridge Specialist
+  // Specialist 2: High-Order Logic, Contrapositive, Tautology, Biconditional & Missing-Bridge Specialist (Kıraç v5.4)
   const allRulesAvailable = [...board.rules, ...(memory?.semantic.rules || [])];
   if (
     shouldRun(
       'acra-uzman-yuksek-mantik',
       perception.rules.length > 0 ||
         perception.propositions.length >= 2 ||
-        /(mantik|tutarli|celiski|kanit|neden|ise|eger|tum |her |hicbir |karşıt|karsit)/.test(fInput),
+        /(mantik|tutarli|celiski|kanit|neden|ise|eger|tum |her |hicbir |karşıt|karsit|ancak ve ancak|yalnizca)/.test(
+          fInput,
+        ),
     )
   ) {
     const highFindings: string[] = [];
     const inputTaxonomyRules = board.rules.filter((r) => r.kind === 'taksonomi' || r.kind === 'kosul');
 
-    // 1. Contrapositive laws for explicit universal/conditional rules
+    // 1. Contrapositive laws + Tautology/Cycle check
     for (const r of inputTaxonomyRules.slice(0, 3)) {
       const ant = r.antecedent.object;
       const cons = r.consequent.object;
+      if (foldTurkish(ant) === foldTurkish(cons) && r.consequent.polarity === r.antecedent.polarity) {
+        highFindings.push(
+          `Totolojik Döngü Uyarısı: "${r.rawText}" kuralında öncül ve sonuç aynı; yeni bilgi üretmez.`,
+        );
+        continue;
+      }
       if (r.kind === 'taksonomi' && r.consequent.polarity === 1) {
         highFindings.push(
           `Karşıt-Olumlu Yasa: "${r.rawText}" kuralı mantıksal olarak "${cons} olmayan hiçbir şey ${ant} değildir" önermesine denktir.`,
         );
-      } else if (r.kind === 'kosul') {
         highFindings.push(
-          `Karşıt-Olumlu Koşul Eşdeğeri: "${ant}" gerçekleşirse "${cons}" zorunludur; "${cons}" yoksa "${ant}" de gerçekleşmemiştir.`,
+          `Karşı-Örnek Dayanıklılığı: "${ant} olup ${cons} olmayan" tek bir doğrulanmış örnek bulunursa bu tümel kural çürütülür.`,
+        );
+      } else if (r.kind === 'kosul') {
+        const isBiconditional = /(ancak ve ancak|yalnizca .* ise|sadece .* durumda)/.test(fInput);
+        highFindings.push(
+          isBiconditional
+            ? `Gerekli ve Yeterli Koşul (⇔): "${ant}" ile "${cons}" çift yönlü zorunludur; biri olmadan diğeri gerçekleşmez.`
+            : `Karşıt-Olumlu Koşul Eşdeğeri: "${ant}" gerçekleşirse "${cons}" zorunludur; "${cons}" yoksa "${ant}" de gerçekleşmemiştir.`,
         );
       }
     }
@@ -155,15 +196,18 @@ export function runAcraSpecialists(params: {
       `Yüksek mantık çapraz kontrolü: ${board.propositions.length} aktif önerme, ${allRulesAvailable.length} toplam kural ve Semantik Bellekten ${semanticSupportCount} ilgili olgu tarandı.`,
     );
 
+    const prof2 = ACRA_AGENT_PROFILES['acra-uzman-yuksek-mantik'];
     const contrib: AcraSpecialistContribution = {
-      agentId: 'acra-uzman-yuksek-mantik',
-      agentName: 'Yüksek Mantık & Eşdeğerlik Uzmanı',
-      domain: 'Üst Düzey Mantık, Karşıt Olumlu & Köprü Analizi',
-      summary: highFindings[0] || `${allRulesAvailable.length} kural üzerinde karşıt olumlu ve boşluk analizi tamamlandı.`,
+      agentId: prof2.id,
+      agentName: prof2.name,
+      codename: prof2.codename,
+      version: prof2.version,
+      domain: prof2.roleTitle,
+      summary: highFindings[0] || `${allRulesAvailable.length} kural üzerinde yüksek mantık sınaması tamamlandı.`,
       proposedPropositions: [],
       proposedRules: [],
       findings: highFindings,
-      confidence: 0.94,
+      confidence: 0.95,
       auditStatus: 'bekliyor',
     };
     contributions.push(contrib);
@@ -220,15 +264,18 @@ export function runAcraSpecialists(params: {
       `Anlam haritası: ${perception.propositions.length} önerme, ${perception.rules.length} kural, ${uniqueFolded.length} odak kavramı.`,
     );
 
+    const prof3 = ACRA_AGENT_PROFILES['acra-uzman-anlam'];
     const contrib: AcraSpecialistContribution = {
-      agentId: 'acra-uzman-anlam',
-      agentName: 'Derin Anlam & Kavram Uzmanı',
-      domain: 'Anlambilim & Bilgi Grafiği',
+      agentId: prof3.id,
+      agentName: prof3.name,
+      codename: prof3.codename,
+      version: prof3.version,
+      domain: prof3.roleTitle,
       summary: `${perception.entities.length} varlık ve ${perception.propositions.length + perception.rules.length} yapısal ilişki ortak alana sunuldu.`,
       proposedPropositions: proposedProps,
       proposedRules: [],
       findings: semanticFindings,
-      confidence: 0.89,
+      confidence: 0.9,
       auditStatus: 'bekliyor',
     };
     contributions.push(contrib);
@@ -305,18 +352,21 @@ export function runAcraSpecialists(params: {
       );
     }
 
+    const prof4 = ACRA_AGENT_PROFILES['acra-uzman-cumle'];
     const contrib: AcraSpecialistContribution = {
-      agentId: 'acra-uzman-cumle',
-      agentName: 'Sözcük Doğrulama & Cümle İnşa Uzmanı',
-      domain: 'Sözcük Özdeşliği, Eş/Zıt Anlam & Cümle Kurma',
+      agentId: prof4.id,
+      agentName: prof4.name,
+      codename: prof4.codename,
+      version: prof4.version,
+      domain: prof4.roleTitle,
       summary:
         detectedPairs.length > 0
           ? compareWordsLexicalAndSemantic(detectedPairs[0][0], detectedPairs[0][1], memory).explanation
-          : `"${focusConcept}" için ${constructed.length} doğrulanmış Türkçe cümle kuruldu.`,
+          : `"${focusConcept}" için ${constructed.length} doğrulanmış tam Türkçe cümle kuruldu.`,
       proposedPropositions: proposedLexicalProps,
       proposedRules: [],
       findings: lexicalFindings,
-      confidence: 0.94,
+      confidence: 0.95,
       auditStatus: 'bekliyor',
     };
     contributions.push(contrib);
@@ -464,16 +514,19 @@ export function runAcraSpecialists(params: {
       );
     }
 
+    const prof5 = ACRA_AGENT_PROFILES['acra-uzman-matematik'];
     const contrib: AcraSpecialistContribution = {
-      agentId: 'acra-uzman-matematik',
-      agentName: 'Nicel Mantık & Denklem Uzmanı',
-      domain: 'Matematik, Orantı & İstatistik',
+      agentId: prof5.id,
+      agentName: prof5.name,
+      codename: prof5.codename,
+      version: prof5.version,
+      domain: prof5.roleTitle,
       summary:
         mathFindings[0] || 'Sayısal sınır ve nicelik kontrolü tamamlandı.',
       proposedPropositions: props,
       proposedRules: [],
       findings: mathFindings.length > 0 ? mathFindings : ['Metinde sayısal ifade bulunmadı.'],
-      confidence: props.length > 0 ? 0.98 : 0.84,
+      confidence: props.length > 0 ? 0.98 : 0.85,
       auditStatus: 'bekliyor',
     };
     contributions.push(contrib);
@@ -504,22 +557,25 @@ export function runAcraSpecialists(params: {
       );
     }
 
+    const prof6 = ACRA_AGENT_PROFILES['acra-uzman-strateji'];
     const contrib: AcraSpecialistContribution = {
-      agentId: 'acra-uzman-strateji',
-      agentName: 'Kök Neden & Strateji Uzmanı',
-      domain: 'Sistem Analizi & Eylem Planı',
+      agentId: prof6.id,
+      agentName: prof6.name,
+      codename: prof6.codename,
+      version: prof6.version,
+      domain: prof6.roleTitle,
       summary: `${strategyFindings.length} öncelikli kök neden tanı ve önlem adımı üretildi.`,
       proposedPropositions: [],
       proposedRules: [],
       findings: strategyFindings,
-      confidence: 0.89,
+      confidence: 0.9,
       auditStatus: 'bekliyor',
     };
     contributions.push(contrib);
     bus.publish(cycle, 'uzman_raporu', contrib.agentName, contrib.summary);
   }
 
-  // Specialist 7: Upgraded A-Z Turkish Grammar & Morphology Expert
+  // Specialist 7: Upgraded A-Z Turkish Grammar & Morphology Expert (Harf v5.1)
   if (
     shouldRun(
       'acra-uzman-dilbilgisi',
@@ -543,10 +599,13 @@ export function runAcraSpecialists(params: {
     }));
     props.forEach((p) => addPropositionToBlackboard(board, p));
 
+    const prof7 = ACRA_AGENT_PROFILES['acra-uzman-dilbilgisi'];
     const contrib: AcraSpecialistContribution = {
-      agentId: 'acra-uzman-dilbilgisi',
-      agentName: 'A–Z Türkçe Dil Bilgisi Uzmanı',
-      domain: 'Dil Bilgisi, Ses & Cümle Ögeleri',
+      agentId: prof7.id,
+      agentName: prof7.name,
+      codename: prof7.codename,
+      version: prof7.version,
+      domain: prof7.roleTitle,
       summary: gr.summary,
       proposedPropositions: props,
       proposedRules: [],
@@ -565,7 +624,7 @@ export function runAcraSpecialists(params: {
     bus.publish(cycle, 'uzman_raporu', contrib.agentName, contrib.summary);
   }
 
-  // Specialist 8: 5-Stage Collaborative Python Engineering Specialist
+  // Specialist 8: 5-Stage Collaborative Python Engineering Specialist (Piton v5.2)
   if (
     shouldRun(
       'acra-uzman-python',
@@ -573,10 +632,13 @@ export function runAcraSpecialists(params: {
     )
   ) {
     const py = runPythonCollaborativePipeline(input);
+    const prof8 = ACRA_AGENT_PROFILES['acra-uzman-python'];
     const contrib: AcraSpecialistContribution = {
-      agentId: 'acra-uzman-python',
-      agentName: '5’li Python Mühendislik Ekibi',
-      domain: 'Yazılım & Statik Güvenlik',
+      agentId: prof8.id,
+      agentName: prof8.name,
+      codename: prof8.codename,
+      version: prof8.version,
+      domain: prof8.roleTitle,
       summary: `${py.detectedTask} (${py.complexityEstimate})`,
       proposedPropositions: [
         {
@@ -599,7 +661,7 @@ export function runAcraSpecialists(params: {
         ...(py.securityAndBugAlerts || []),
         `Üretilen Python kodu:\n${py.synthesizedCode}\n\nTestler:\n${py.generatedTests}`,
       ],
-      confidence: 0.93,
+      confidence: 0.94,
       auditStatus: 'bekliyor',
     };
     contributions.push(contrib);

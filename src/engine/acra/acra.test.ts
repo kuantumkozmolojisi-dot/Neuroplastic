@@ -9,7 +9,9 @@ import {
 import {
   attachTurkishCopula,
   compareWordsLexicalAndSemantic,
+  evaluateTurkishSentenceQuality,
 } from './acraLanguageSynthesis';
+import {runMandatoryAnswerGatekeeper} from './acraGatekeeper';
 
 describe('BAŞLİDER ACRA 1.0 — Otonom Bilişsel Çekirdek ve Doğrulama Testleri', () => {
   it('1. Daha önce açıkça verilmemiş bir sonucu bağımsız tümdengelimle üretir (ilk sürüm tamamlanma kriteri)', () => {
@@ -406,5 +408,106 @@ describe('BAŞLİDER ACRA 1.0 — Otonom Bilişsel Çekirdek ve Doğrulama Testl
     expect(highLogic!.findings.some((f) => f.toLowerCase().includes('eksik köprü'))).toBe(true);
     expect(mathSpec).toBeDefined();
     expect(mathSpec!.findings.some((f) => f.includes('x = 5'))).toBe(true);
+  });
+
+  it('18. "Ayva nedir?" sorusunda kırık "Ayva (Cydonia oblonga)." parçasını ve ilgisiz "alborz/province" sızıntısını Mizan-G v6.0 ile engeller', async () => {
+    // Seed unrelated geographic facts in semantic memory that previously leaked via induction
+    const pollutedMem = runBasliderAcra(
+      'Alborz bir province olarak sınıflanır. Tehran bir province olarak sınıflanır.',
+      createInitialAcraMemory(),
+    ).memoryAfter;
+
+    const ayvaSearch = async () => ({
+      sources: [
+        {
+          id: 'src-wiki-ayva',
+          title: 'Ayva',
+          url: 'https://tr.wikipedia.org/wiki/Ayva',
+          adapter: 'wikipedia_tr' as const,
+          kind: 'ansiklopedi' as const,
+          credibilityScore: 90,
+          credibilityNote: 'Vikipedi TR',
+          retrievedAt: Date.now(),
+          outdated: false,
+          excerpt:
+            'Ayva (Cydonia oblonga). Soğuğa dayanıklıdır 7 °C periyodundaki sıcaklık ayva için idealdir. Ayva, gülgiller familyasından sarı renkli yenilebilir bir meyve türüdür.',
+        },
+      ],
+      errors: [] as string[],
+    });
+
+    const trace = await runAutonomousKnowledgePipeline('Ayva nedir?', pollutedMem, {
+      searchExecutor: ayvaSearch,
+    });
+
+    expect(trace.finalSession.gatekeeper).toBeDefined();
+    expect(trace.finalSession.gatekeeper.codename).toBe('Mizan-G');
+    expect(trace.finalSession.gatekeeper.version).toBe('v6.0');
+    expect(trace.synthesizedKnowledgeAnswer.toLowerCase()).toContain('gülgiller');
+    expect(trace.synthesizedKnowledgeAnswer).not.toContain('Ayva (Cydonia oblonga).');
+    expect(trace.synthesizedKnowledgeAnswer.toLowerCase()).not.toContain('alborz');
+    expect(trace.synthesizedKnowledgeAnswer.toLowerCase()).not.toContain('province');
+    expect(trace.synthesizedKnowledgeAnswer).not.toContain('Soğuğa dayanıklıdır 7');
+  });
+
+  it('19. Zorunlu Çıkış Kapısı (Mizan-G v6.0) her taslağı denetler; bozuk cümleleri reddeder ve yapışık ifadeleri mantıklı cümleye onarır', () => {
+    const vStub = evaluateTurkishSentenceQuality('Ayva (Cydonia oblonga).', 'ayva');
+    expect(vStub.isValid).toBe(false);
+    expect(vStub.isFragment).toBe(true);
+
+    const vFused = evaluateTurkishSentenceQuality(
+      'Soğuğa dayanıklıdır 7 °C periyodundaki sıcaklık ayva için idealdir.',
+      'ayva',
+    );
+    expect(vFused.isValid).toBe(false);
+    expect(vFused.isGluedRunOn).toBe(true);
+    expect(vFused.repairedSentence).toContain('7 °C periyodundaki sıcaklık ayva için idealdir.');
+
+    const mem = createInitialAcraMemory();
+    const baseSession = runBasliderAcra('Ayva nedir?', mem);
+    const dirtyDraft = [
+      'Bağımsız akıl yürütme sonucu (1 yeni bulgu): Tümevarım genellemesi: "alborz, tehran" örneklerinin tamamı "province" özelliği taşıyor.',
+      'Ayva — Doğrulanmış Yanıt:',
+      'Ayva (Cydonia oblonga).',
+      '',
+      'Öne Çıkan Doğrulanmış Bilgiler:',
+      '• Soğuğa dayanıklıdır 7 °C periyodundaki sıcaklık ayva için idealdir.',
+      '• Ayva, gülgiller familyasından besleyici bir meyvedir.',
+    ].join('\n');
+
+    const {gatedAnswer, gatekeeper} = runMandatoryAnswerGatekeeper({
+      input: 'Ayva nedir?',
+      draftAnswer: dirtyDraft,
+      topicHint: 'Ayva',
+      perception: baseSession.perception,
+      inferences: baseSession.inferences,
+      hypotheses: baseSession.hypotheses,
+      audit: baseSession.audit,
+      memory: mem,
+    });
+
+    expect(gatekeeper.verdict).toBe('revize_edilip_onaylandi');
+    expect(gatekeeper.rejectedFragments.length).toBeGreaterThanOrEqual(2);
+    expect(gatekeeper.repairedSentences.length).toBeGreaterThanOrEqual(1);
+    expect(gatedAnswer).not.toContain('alborz');
+    expect(gatedAnswer).not.toContain('Ayva (Cydonia oblonga).');
+    expect(gatedAnswer).toContain('7 °C periyodundaki sıcaklık ayva için idealdir.');
+    expect(gatedAnswer).toContain('gülgiller');
+  });
+
+  it('20. Adlandırılmış ve sürümlenmiş ajanlar (Pusula v5.2 & Kıraç v5.4) gizli öncül, karşı-örnek ve totoloji denetimini üretir', () => {
+    const mem = createInitialAcraMemory();
+    const res = runBasliderAcra('Tüm kuşlar tüylüdür. Ancak ve ancak kanatlıysa uçar.', mem);
+
+    const pusula = res.specialistContributions.find((c) => c.agentId === 'acra-uzman-mantik');
+    const kirac = res.specialistContributions.find((c) => c.agentId === 'acra-uzman-yuksek-mantik');
+
+    expect(res.gatekeeper.codename).toBe('Mizan-G');
+    expect(pusula?.codename).toBe('Pusula');
+    expect(pusula?.version).toBe('v5.2');
+    expect(pusula?.findings.some((f) => f.includes('Gizli Öncül'))).toBe(true);
+    expect(kirac?.codename).toBe('Kıraç');
+    expect(kirac?.version).toBe('v5.4');
+    expect(kirac?.findings.some((f) => f.includes('Karşı-Örnek'))).toBe(true);
   });
 });

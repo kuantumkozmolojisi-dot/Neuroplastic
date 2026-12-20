@@ -236,9 +236,13 @@ export async function searchCrossref(query: string, limit = 2): Promise<WebSourc
  */
 function cleanWikiProse(text: string): string {
   return text
+    .replace(/<\/(?:p|li|h[1-6]|div|tr)>/gi, '. ')
+    .replace(/<br\s*\/?>/gi, '. ')
     .replace(/<[^>]+>/g, ' ')
-    .replace(/={2,}\s*[^=\n]+\s*={2,}/g, ' ')
+    .replace(/={2,}\s*[^=\n]+\s*={2,}/g, '. ')
     .replace(/\[\d+\]|\[kaynak belirtilmeli\]|\[citation needed\]/gi, '')
+    .replace(/\r?\n+/g, '. ')
+    .replace(/\.\s*\./g, '.')
     .replace(/\s+/g, ' ')
     .trim();
 }
