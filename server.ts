@@ -9,6 +9,8 @@ import {orchestrateTaskStep, getNextRunnableTask, planMultiDomainGoals} from './
 import {createResearchTask} from './src/engine/researchAgent.ts';
 import {loadPersistentState, persistState, flushPersistentState} from './serverStateStore.ts';
 import {KozaMemoryState} from './src/engine/types.ts';
+import {requestResearchSynthesis} from './src/engine/serverModelAdapter.ts';
+import {appendEventLog} from './src/engine/securityManager.ts';
 
 dotenv.config();
 
@@ -82,6 +84,21 @@ async function runOneBackgroundTick(): Promise<{ran: boolean; summary: string}> 
   try {
     const result = await orchestrateTaskStep(serverState, nextTask.id);
     serverState = result.state;
+    const completedTask = (serverState.researchTasks || []).find((task) => task.id === nextTask.id);
+    if (completedTask) {
+      const modelResult = await requestResearchSynthesis({
+        topic: completedTask.topic,
+        summary: completedTask.synthesizedSummary,
+        claims: (completedTask.extractedClaims || []).map((claim) => claim.text),
+        sources: completedTask.sources.map((source) => ({id: source.id, title: source.title, url: source.url, excerpt: source.excerpt})),
+      });
+      if (modelResult.content) {
+        completedTask.synthesizedSummary = [completedTask.synthesizedSummary, modelResult.content].filter(Boolean).join('\\n\\n');
+        appendEventLog(serverState, 'info', 'ModelAdapter', `\\"${completedTask.topic}\\" için ${modelResult.model || 'harici model'} kaynak temelli taslak üretti; taslak doğrulanmış bilgi değildir.`);
+      } else if (modelResult.available && modelResult.error) {
+        appendEventLog(serverState, 'warn', 'ModelAdapter', `Model sentezi başarısız: ${modelResult.error.slice(0, 180)}`);
+      }
+    }
     await persistState(serverState);
     return {ran: true, summary: result.summaryNote};
   } catch (error) {
@@ -134,8 +151,10 @@ async function createApp(): Promise<void> {
       persistence: 'file-atomic',
       backgroundWorkerActive: true,
       workerBusy,
-      modelAvailable: false,
-      modelLabel: 'Harici model yapılandırılmadı; yerel hibrit motor kullanılıyor.',
+      modelAvailable: Boolean(process.env.KOZA_MODEL_ENDPOINT && process.env.KOZA_MODEL_API_KEY && process.env.KOZA_MODEL_NAME),
+      modelLabel: process.env.KOZA_MODEL_ENDPOINT && process.env.KOZA_MODEL_API_KEY && process.env.KOZA_MODEL_NAME
+        ? 'Sunucu tarafında yapılandırılmış OpenAI uyumlu model'
+        : 'Harici model yapılandırılmadı; yerel hibrit motor kullanılıyor.',
       dailyQueriesUsed: getDailyUsed(),
       dailyQueryLimit: DAILY_QUERY_LIMIT,
       serverTaskCount: serverState.researchTasks?.length || 0,
