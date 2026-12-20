@@ -47,6 +47,8 @@ import {
   inferEdgePolarity,
 } from './mindEngine';
 import {detectContradictions, runBenchmarkEvaluation} from './labEngine';
+import {buildSeedGrammarRules, buildSeedVocabulary} from './languageEngine';
+import {createDefaultModelConfig, retrieveCitedContext} from './modelAdapter';
 
 export const STORAGE_KEY = 'koza_autonomous_mind_v1';
 
@@ -61,6 +63,11 @@ export const RELATION_LABELS: Record<RelationType, string> = {
   action: 'yapar',
   inferred: 'örtük bağ',
   phonetic: 'sescil yakınlık',
+  supports: 'destekler',
+  contradicts: 'çelişir',
+  causal: 'nedensel',
+  similar: 'benzer',
+  prerequisite: 'ön koşul',
 };
 
 export const VERIFICATION_LABELS = {
@@ -172,7 +179,7 @@ export function normalizeLoadedState(parsed: Partial<KozaMemoryState>): KozaMemo
   return {
     ...base,
     ...parsed,
-    version: 3,
+    version: 4,
     concepts,
     edges,
     experiences: Array.isArray(parsed.experiences) ? parsed.experiences : [],
@@ -188,6 +195,21 @@ export function normalizeLoadedState(parsed: Partial<KozaMemoryState>): KozaMemo
     preferredStyle: parsed.preferredStyle || 'dengeli',
     lastMindTrace: parsed.lastMindTrace ?? null,
     lastPrunedCount: typeof parsed.lastPrunedCount === 'number' ? parsed.lastPrunedCount : 0,
+    personalMemory: Array.isArray(parsed.personalMemory) ? parsed.personalMemory : [],
+    researchTasks: Array.isArray(parsed.researchTasks) ? parsed.researchTasks : [],
+    webSources: Array.isArray(parsed.webSources) ? parsed.webSources : [],
+    vocabularyEntries:
+      Array.isArray(parsed.vocabularyEntries) && parsed.vocabularyEntries.length > 0
+        ? parsed.vocabularyEntries
+        : base.vocabularyEntries,
+    grammarRules:
+      Array.isArray(parsed.grammarRules) && parsed.grammarRules.length > 0
+        ? parsed.grammarRules
+        : base.grammarRules,
+    modelConfig: parsed.modelConfig
+      ? {...createDefaultModelConfig(), ...parsed.modelConfig}
+      : createDefaultModelConfig(),
+    eventLog: Array.isArray(parsed.eventLog) ? parsed.eventLog : [],
     recentPulses: [],
   };
 }
@@ -195,7 +217,7 @@ export function normalizeLoadedState(parsed: Partial<KozaMemoryState>): KozaMemo
 export function createBlankState(): KozaMemoryState {
   const now = Date.now();
   return {
-    version: 3,
+    version: 4,
     createdAt: now,
     updatedAt: now,
     concepts: {},
@@ -212,7 +234,7 @@ export function createBlankState(): KozaMemoryState {
       {
         id: makeId('msg'),
         role: 'koza',
-        text: 'Tamamen boş bir zihin olarak uyandım. Hiçbir hazır kelime, test veya dış API yok — yazdığın ilk kelime ilk nöronum olacak. İstersen Laboratuvar sekmesinde kendi doğrulama testlerini de ekleyebilirsin.',
+        text: 'Tamamen boş bir zihin olarak uyandım. Hiçbir hazır kelime, test veya dış API yok — yazdığın ilk kelime ilk nöronum olacak. İstersen Öğrenme sekmesinde kendi doğrulama testlerini, Araştırma sekmesinde ise gerçek web araştırması hedeflerini ekleyebilirsin.',
         timestamp: now,
       },
     ],
@@ -245,6 +267,13 @@ export function createBlankState(): KozaMemoryState {
     lastSignalIds: [],
     lastSignalTimestamp: now,
     recentPulses: [],
+    personalMemory: [],
+    researchTasks: [],
+    webSources: [],
+    vocabularyEntries: [],
+    grammarRules: [],
+    modelConfig: createDefaultModelConfig(),
+    eventLog: [],
   };
 }
 
@@ -256,7 +285,7 @@ export function createInitialState(): KozaMemoryState {
   const benchmarkItems = buildSeedBenchmark(now);
 
   const state: KozaMemoryState = {
-    version: 3,
+    version: 4,
     createdAt: now,
     updatedAt: now,
     concepts,
@@ -294,6 +323,21 @@ export function createInitialState(): KozaMemoryState {
     lastSignalIds: ['koza', 'larva'],
     lastSignalTimestamp: now,
     recentPulses: [],
+    personalMemory: [],
+    researchTasks: [],
+    webSources: [],
+    vocabularyEntries: buildSeedVocabulary(),
+    grammarRules: buildSeedGrammarRules(),
+    modelConfig: createDefaultModelConfig(),
+    eventLog: [
+      {
+        id: makeId('evt'),
+        level: 'info',
+        module: 'CoreEngine',
+        message: 'Koza 4.0 ortak 5 katmanlı hafıza ve yerel hibrit adaptör başlatıldı.',
+        timestamp: now,
+      },
+    ],
   };
 
   for (const line of getSeedCorpus()) {
@@ -1190,6 +1234,31 @@ function cloneState(state: KozaMemoryState): KozaMemoryState {
     trainingHistory: [...state.trainingHistory],
     lastTopicIds: [...state.lastTopicIds],
     lastSignalIds: [...state.lastSignalIds],
+    personalMemory: (state.personalMemory || []).map((p) => ({...p})),
+    researchTasks: (state.researchTasks || []).map((t) => ({
+      ...t,
+      adapters: [...t.adapters],
+      subtopics: [...t.subtopics],
+      completedSubtopics: [...t.completedSubtopics],
+      sources: [...t.sources],
+      learnedConceptLabels: [...t.learnedConceptLabels],
+      extractedHypotheses: [...t.extractedHypotheses],
+      contradictions: [...t.contradictions],
+      followUpQuestions: [...t.followUpQuestions],
+    })),
+    webSources: [...(state.webSources || [])],
+    vocabularyEntries: (state.vocabularyEntries || []).map((v) => ({
+      ...v,
+      affixes: [...v.affixes],
+      synonyms: [...v.synonyms],
+      antonyms: [...v.antonyms],
+    })),
+    grammarRules: (state.grammarRules || []).map((g) => ({
+      ...g,
+      expectedKeywords: [...g.expectedKeywords],
+    })),
+    modelConfig: state.modelConfig ? {...state.modelConfig} : createDefaultModelConfig(),
+    eventLog: [...(state.eventLog || [])],
     recentPulses: [],
   };
 }
@@ -1475,7 +1544,16 @@ export function processUserInput(prevState: KozaMemoryState, rawInput: string): 
       if (hasConflict) {
         contradictionAlert = 'Bu kavramda çözülmemiş çelişkili bilgi bulunuyor.';
       }
-      verificationNote = `Kaynak: ${node.sourceLabel} · ${verifiedNeighbors.length}/${neighbors.length} doğrulanmış bağ`;
+      const rag = retrieveCitedContext(state, node.label);
+      if (rag.sources.length > 0) {
+        recalledFromMemory = true;
+        parts.push(
+          `Kayıtlı web kaynağı: "${rag.sources[0].title}" (${rag.sources[0].venue || rag.sources[0].adapter}, güvenilirlik ${rag.sources[0].credibilityScore}/100).`,
+        );
+      }
+      verificationNote = `Kaynak: ${node.sourceLabel} · ${verifiedNeighbors.length}/${neighbors.length} doğrulanmış bağ${
+        rag.sources.length > 0 ? ` · ${rag.sources.length} web kaynağı eşleşti` : ''
+      }`;
       replyText = parts.join(' ');
     } else {
       replyText =

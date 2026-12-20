@@ -8,7 +8,12 @@ export type RelationType =
   | 'has_part'
   | 'action'
   | 'inferred'
-  | 'phonetic';
+  | 'phonetic'
+  | 'supports'
+  | 'contradicts'
+  | 'causal'
+  | 'similar'
+  | 'prerequisite';
 
 export type StageId = 'yumurta' | 'larva' | 'tirtil' | 'koza' | 'kelebek';
 
@@ -321,6 +326,112 @@ export interface CuriosityItem {
   suggestedPrompt: string;
 }
 
+export interface PersonalMemoryItem {
+  id: string;
+  kind: 'tercih' | 'hedef' | 'proje' | 'ilgi';
+  title: string;
+  content: string;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type SourceKind = 'akademik' | 'ansiklopedi' | 'resmi' | 'kullanici_notu';
+
+export interface WebSourceRecord {
+  id: string;
+  adapter: 'openalex' | 'crossref' | 'wikipedia_tr' | 'wikipedia_en' | 'yerel_not';
+  kind: SourceKind;
+  title: string;
+  url: string;
+  authors?: string[];
+  venue?: string;
+  doi?: string;
+  publishedYear?: number;
+  citationCount?: number;
+  excerpt: string;
+  credibilityScore: number; // 0..100 deterministic heuristic from venue, DOI, citations, recency
+  credibilityNote: string;
+  retrievedAt: number;
+  outdated: boolean;
+  sanitizedNote?: string;
+}
+
+export type ResearchTaskStatus = 'planlandi' | 'calisiyor' | 'duraklatildi' | 'tamamlandi' | 'hata';
+
+export interface ResearchTask {
+  id: string;
+  topic: string;
+  origin: 'kullanici' | 'koza_merak' | 'otonom_plan';
+  status: ResearchTaskStatus;
+  priority: number; // 1 (normal) .. 5 (critical)
+  adapters: Array<'wikipedia_tr' | 'wikipedia_en' | 'openalex' | 'crossref'>;
+  subtopics: string[];
+  completedSubtopics: string[];
+  sources: WebSourceRecord[];
+  learnedConceptLabels: string[];
+  extractedHypotheses: Array<{source: string; relation: RelationType; target: string; evidence: string}>;
+  contradictions: string[];
+  followUpQuestions: string[];
+  synthesizedSummary: string;
+  testAccuracy?: number;
+  errorMessage?: string;
+  createdAt: number;
+  updatedAt: number;
+  lastStepAt?: number;
+}
+
+export type SupportedLang = 'tr' | 'en';
+
+export interface VocabularyEntry {
+  id: string;
+  word: string;
+  lang: SupportedLang;
+  partOfSpeech: 'isim' | 'fiil' | 'sifat' | 'zarf' | 'terim';
+  meaning: string;
+  root: string;
+  affixes: string[];
+  synonyms: string[];
+  antonyms: string[];
+  exampleSentence: string;
+  usageCount: number;
+  correctCount: number;
+  incorrectCount: number;
+  masteryPercent: number; // strictly from real quiz answers
+  createdAt: number;
+  lastTestedAt?: number;
+}
+
+export interface GrammarRuleEntry {
+  id: string;
+  lang: SupportedLang;
+  category: 'sozcuk_turu' | 'sozdizimi' | 'zaman_cekim' | 'ek_turetme' | 'yazim_noktalama' | 'anlam_istisna';
+  title: string;
+  explanation: string;
+  example: string;
+  exceptionNote?: string;
+  quizQuestion: string;
+  expectedKeywords: string[];
+  correctCount: number;
+  incorrectCount: number;
+  lastTestedAt?: number;
+}
+
+export interface ModelAdapterConfig {
+  activeAdapter: 'yerel_hibrit' | 'harici_sunucu';
+  maxDailyWebQueries: number;
+  usedWebQueriesToday: number;
+  lastQueryDate: string; // YYYY-MM-DD
+  allowAutonomousWebSearch: boolean;
+}
+
+export interface SystemEventRecord {
+  id: string;
+  level: 'info' | 'warn' | 'guvenlik';
+  module: string;
+  message: string;
+  timestamp: number;
+}
+
 export interface MemorySnapshotMeta {
   id: string;
   label: string;
@@ -370,4 +481,12 @@ export interface KozaMemoryState {
   lastMindTrace?: LiveMindTrace | null;
   preferredStyle?: ResponseStyle;
   lastPrunedCount?: number;
+  // Koza 4.0 unified 5-layer memory, autonomous research queue, language learning, adapter & audit log
+  personalMemory?: PersonalMemoryItem[];
+  researchTasks?: ResearchTask[];
+  webSources?: WebSourceRecord[];
+  vocabularyEntries?: VocabularyEntry[];
+  grammarRules?: GrammarRuleEntry[];
+  modelConfig?: ModelAdapterConfig;
+  eventLog?: SystemEventRecord[];
 }

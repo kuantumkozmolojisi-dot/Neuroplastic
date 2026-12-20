@@ -23,7 +23,13 @@ function pushHistory(
  * opposite/contradictory edges act as inhibitory (-1); others are excitatory (+1).
  */
 export function inferEdgePolarity(edge: Pick<SynapticEdge, 'relation' | 'verificationStatus'>): 1 | -1 {
-  if (edge.relation === 'opposite' || edge.verificationStatus === 'celiskili') return -1;
+  if (
+    edge.relation === 'opposite' ||
+    edge.relation === 'contradicts' ||
+    edge.verificationStatus === 'celiskili'
+  ) {
+    return -1;
+  }
   return 1;
 }
 
@@ -204,7 +210,10 @@ export function buildLiveMindTrace(params: {
   const activatedPath = activatedConcepts.slice(0, 8).map((c) => {
     const hasInhib = state.edges.some(
       (e) =>
-        (e.polarity === -1 || e.relation === 'opposite' || e.verificationStatus === 'celiskili') &&
+        (e.polarity === -1 ||
+          e.relation === 'opposite' ||
+          e.relation === 'contradicts' ||
+          e.verificationStatus === 'celiskili') &&
         (e.source === c.id || e.target === c.id),
     );
     return {

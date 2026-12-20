@@ -1,8 +1,9 @@
 import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import {
   Brain,
+  Compass,
   FlaskConical,
-  MessageSquare,
+  Home,
   Moon,
   Sun,
 } from 'lucide-react';
@@ -38,6 +39,19 @@ import {
 } from './engine/labEngine';
 import {applySynapticPruning} from './engine/mindEngine';
 import {
+  createResearchTask,
+  executeResearchTaskStep,
+  planAutonomousTopics,
+} from './engine/researchAgent';
+import {WebAdapterId} from './engine/webSearchAdapters';
+import {
+  createVocabularyEntry,
+  evaluateGrammarQuiz,
+  evaluateVocabularyQuiz,
+} from './engine/languageEngine';
+import {createDefaultModelConfig} from './engine/modelAdapter';
+import {appendEventLog} from './engine/securityManager';
+import {
   createMemorySnapshot,
   deleteMemorySnapshot,
   listMemorySnapshots,
@@ -45,19 +59,30 @@ import {
   restoreMemorySnapshot,
   saveStateToIndexedDB,
 } from './engine/memoryDb';
-import {CuriosityItem, KozaMemoryState, MemorySnapshotMeta, RelationType} from './engine/types';
+import {
+  CuriosityItem,
+  KozaMemoryState,
+  MemorySnapshotMeta,
+  ModelAdapterConfig,
+  PersonalMemoryItem,
+  RelationType,
+  SupportedLang,
+  VocabularyEntry,
+} from './engine/types';
+import {HomeDashboard} from './components/HomeDashboard';
+import {LearningCenter, LearningCenterTab} from './components/LearningCenter';
+import {ResearchHub} from './components/ResearchHub';
 import {MindHub} from './components/MindHub';
-import {ChatView} from './components/ChatView';
-import {LearningHub, LearningSubTab} from './components/LearningHub';
 import {PWAInstallButton} from './components/PWAInstallButton';
 import {OfflineIndicator} from './components/OfflineIndicator';
 
-type TabId = 'zihin' | 'sohbet' | 'ogrenme';
+type TabId = 'home' | 'learn' | 'research' | 'mind';
 
 const NAV_ITEMS: Array<{id: TabId; label: string; icon: typeof Brain}> = [
-  {id: 'zihin', label: 'Zihin', icon: Brain},
-  {id: 'sohbet', label: 'Sohbet', icon: MessageSquare},
-  {id: 'ogrenme', label: 'Öğrenme', icon: FlaskConical},
+  {id: 'home', label: 'Ana Sayfa', icon: Home},
+  {id: 'learn', label: 'Öğrenme', icon: FlaskConical},
+  {id: 'research', label: 'Araştırma', icon: Compass},
+  {id: 'mind', label: 'Zihin', icon: Brain},
 ];
 
 function speakTurkish(text: string) {
@@ -80,8 +105,10 @@ function speakTurkish(text: string) {
 export default function App() {
   const [state, setState] = useState<KozaMemoryState>(() => loadState());
   const [snapshots, setSnapshots] = useState<MemorySnapshotMeta[]>([]);
-  const [activeTab, setActiveTab] = useState<TabId>('zihin');
-  const [learningSubTab, setLearningSubTab] = useState<LearningSubTab>('lab');
+  const [activeTab, setActiveTab] = useState<TabId>('mind');
+  const [homeMode, setHomeMode] = useState<'overview' | 'chat'>('overview');
+  const [learningSubTab, setLearningSubTab] = useState<LearningCenterTab>('lab');
+  const [runningTaskId, setRunningTaskId] = useState<string | null>(null);
   const [isDark, setIsDark] = useState<boolean>(() => {
     try {
       const saved = localStorage.getItem('koza_theme');
@@ -138,7 +165,7 @@ export default function App() {
     if (metaTheme) metaTheme.setAttribute('content', isDark ? '#090C11' : '#F6F8FB');
   }, [isDark]);
 
-  // Debounced persistence to IndexedDB (+ compact localStorage mirror)
+  // Debounced persistence to IndexedDB
   useEffect(() => {
     if (!hydratedRef.current) return;
     const timer = window.setTimeout(() => {
@@ -211,12 +238,12 @@ export default function App() {
     (item: CuriosityItem) => {
       if (item.actionType === 'lab') {
         setLearningSubTab('lab');
-        setActiveTab('ogrenme');
+        setActiveTab('learn');
       } else if (item.actionType === 'research') {
-        setLearningSubTab('hafiza');
-        setActiveTab('ogrenme');
+        setActiveTab('research');
       } else {
-        setActiveTab('sohbet');
+        setHomeMode('chat');
+        setActiveTab('home');
         if (item.suggestedPrompt) {
           handleSendMessage(item.suggestedPrompt);
         }
@@ -225,6 +252,7 @@ export default function App() {
     [handleSendMessage],
   );
 
+  // Lab & Benchmark handlers
   const handleRunBenchmark = useCallback(() => {
     lastActivityRef.current = Date.now();
     setState((prev) => runBenchmarkEvaluation(prev).state);
@@ -269,6 +297,157 @@ export default function App() {
     setState((prev) => deleteBenchmarkItem(prev, itemId));
   }, []);
 
+  // Koza 4.0 Autonomous Research handlers
+  const handleCreateResearchTask = useCallback((topic: string, adapters: WebAdapterId[]) => {
+    lastActivityRef.current = Date.now();
+    setState((prev) => {
+      const task = createResearchTask(topic, 'kullanici', 4, adapters);
+      const next: KozaMemoryState = {
+        ...prev,
+        researchTasks: [task, ...(prev.researchTasks || [])],
+        eventLog: [...(prev.eventLog || [])],
+        updatedAt: Date.now(),
+      };
+      appendEventLog(next, 'info', 'ResearchQueue', `"${topic}" araştırma görevi eklendi.`);
+      return next;
+    });
+  }, []);
+
+  const handlePlanAutonomous10 = useCallback(() => {
+    lastActivityRef.current = Date.now();
+    setState((prev) => planAutonomousTopics(prev, 10).state);
+  }, []);
+
+  const handleRunResearchStep = useCallback(async (taskId: string) => {
+    if (runningTaskId) return;
+    lastActivityRef.current = Date.now();
+    setRunningTaskId(taskId);
+    try {
+      const res = await executeResearchTaskStep(stateRef.current, taskId);
+      stateRef.current = res.state;
+      setState(res.state);
+    } finally {
+      setRunningTaskId(null);
+    }
+  }, [runningTaskId]);
+
+  const handlePauseResearchTask = useCallback((taskId: string) => {
+    setState((prev) => ({
+      ...prev,
+      researchTasks: (prev.researchTasks || []).map((t) =>
+        t.id === taskId ? {...t, status: 'duraklatildi', updatedAt: Date.now()} : t,
+      ),
+    }));
+  }, []);
+
+  const handleBoostResearchPriority = useCallback((taskId: string) => {
+    setState((prev) => ({
+      ...prev,
+      researchTasks: (prev.researchTasks || []).map((t) =>
+        t.id === taskId ? {...t, priority: Math.min(5, t.priority + 1), updatedAt: Date.now()} : t,
+      ),
+    }));
+  }, []);
+
+  const handleDeleteResearchTask = useCallback((taskId: string) => {
+    setState((prev) => ({
+      ...prev,
+      researchTasks: (prev.researchTasks || []).filter((t) => t.id !== taskId),
+    }));
+  }, []);
+
+  // Koza 4.0 TR/EN Language handlers
+  const handleAddVocabulary = useCallback(
+    (entry: {
+      word: string;
+      lang: SupportedLang;
+      partOfSpeech: VocabularyEntry['partOfSpeech'];
+      meaning: string;
+      root?: string;
+      affixes?: string;
+      synonyms?: string;
+      antonyms?: string;
+      exampleSentence?: string;
+    }) => {
+      lastActivityRef.current = Date.now();
+      const created = createVocabularyEntry(entry);
+      setState((prev) => ({
+        ...prev,
+        vocabularyEntries: [created, ...(prev.vocabularyEntries || [])],
+        updatedAt: Date.now(),
+      }));
+    },
+    [],
+  );
+
+  const handleQuizVocabulary = useCallback((vocabId: string, answer: string) => {
+    const cur = stateRef.current.vocabularyEntries || [];
+    const target = cur.find((v) => v.id === vocabId);
+    if (!target) return {passed: false, expected: ''};
+    const res = evaluateVocabularyQuiz(target, answer);
+    const nextState: KozaMemoryState = {
+      ...stateRef.current,
+      vocabularyEntries: cur.map((v) => (v.id === vocabId ? res.updated : v)),
+      updatedAt: Date.now(),
+    };
+    stateRef.current = nextState;
+    setState(nextState);
+    return {passed: res.passed, expected: target.meaning};
+  }, []);
+
+  const handleQuizGrammar = useCallback((ruleId: string, answer: string) => {
+    const cur = stateRef.current.grammarRules || [];
+    const target = cur.find((g) => g.id === ruleId);
+    if (!target) return {passed: false, expected: ''};
+    const res = evaluateGrammarQuiz(target, answer);
+    const nextState: KozaMemoryState = {
+      ...stateRef.current,
+      grammarRules: cur.map((g) => (g.id === ruleId ? res.updated : g)),
+      updatedAt: Date.now(),
+    };
+    stateRef.current = nextState;
+    setState(nextState);
+    return {passed: res.passed, expected: target.expectedKeywords.join(', ')};
+  }, []);
+
+  // Koza 4.0 Personal Memory & Model Adapter handlers
+  const handleAddPersonalMemory = useCallback(
+    (kind: PersonalMemoryItem['kind'], title: string, content: string) => {
+      const now = Date.now();
+      const item: PersonalMemoryItem = {
+        id: `pm-${now.toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
+        kind,
+        title,
+        content,
+        createdAt: now,
+        updatedAt: now,
+      };
+      setState((prev) => ({
+        ...prev,
+        personalMemory: [item, ...(prev.personalMemory || [])],
+        updatedAt: now,
+      }));
+    },
+    [],
+  );
+
+  const handleDeletePersonalMemory = useCallback((id: string) => {
+    setState((prev) => ({
+      ...prev,
+      personalMemory: (prev.personalMemory || []).filter((p) => p.id !== id),
+      updatedAt: Date.now(),
+    }));
+  }, []);
+
+  const handleUpdateModelConfig = useCallback((patch: Partial<ModelAdapterConfig>) => {
+    setState((prev) => ({
+      ...prev,
+      modelConfig: {...(prev.modelConfig || createDefaultModelConfig()), ...patch},
+      updatedAt: Date.now(),
+    }));
+  }, []);
+
+  // Memory & Graph handlers
   const handleBulkTeach = useCallback((text: string) => {
     lastActivityRef.current = Date.now();
     const res = bulkTeachText(stateRef.current, text);
@@ -391,12 +570,12 @@ export default function App() {
 
   return (
     <div className="min-h-screen flex flex-col bg-[#F6F8FB] text-[#0F172A] dark:bg-[#090C11] dark:text-[#E6ECF5] transition-colors">
-      {/* Clean 3-zone Top Bar: Wordmark · 3 Streamlined Hubs · 1 Action */}
+      {/* Clean 3-zone Top Bar: Wordmark · 4 Concise Hubs · 1 Action */}
       <header className="sticky top-0 z-30 h-14 border-b border-slate-200 dark:border-slate-800/90 bg-[#F6F8FB]/95 dark:bg-[#090C11]/95">
-        <div className="max-w-[1400px] mx-auto h-full px-4 md:px-6 flex items-center justify-between gap-8">
+        <div className="max-w-[1400px] mx-auto h-full px-4 md:px-6 flex items-center justify-between gap-6">
           <button
             type="button"
-            onClick={() => setActiveTab('zihin')}
+            onClick={() => setActiveTab('mind')}
             className="font-display text-xl font-semibold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0 cursor-pointer"
           >
             Koza
@@ -409,7 +588,10 @@ export default function App() {
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => setActiveTab(item.id)}
+                  onClick={() => {
+                    if (item.id === 'home') setHomeMode('overview');
+                    setActiveTab(item.id);
+                  }}
                   className={`relative py-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
                     active
                       ? 'text-slate-900 dark:text-white'
@@ -436,10 +618,62 @@ export default function App() {
       </header>
 
       <main className="flex-1 max-w-[1400px] w-full mx-auto px-4 md:px-6 py-5 md:py-6 pb-24 md:pb-8 flex flex-col">
-        {activeTab === 'zihin' && (
+        {activeTab === 'home' && (
+          <HomeDashboard
+            state={state}
+            evolution={evolution}
+            isDark={isDark}
+            requestedMode={homeMode}
+            onSendMessage={handleSendMessage}
+            onFeedback={handleFeedback}
+            onTriggerThought={handleTriggerThought}
+            onRunQuickTrain={handleQuickTrain}
+            onToggleAutonomous={handleToggleAutonomous}
+            onToggleVoice={handleToggleVoice}
+            onNavigate={setActiveTab}
+            onPlanAutonomous10={handlePlanAutonomous10}
+            onRunQuickTest={handleRunBenchmark}
+          />
+        )}
+
+        {activeTab === 'learn' && (
+          <LearningCenter
+            state={state}
+            evolution={evolution}
+            requestedSubTab={learningSubTab}
+            onRunBenchmark={handleRunBenchmark}
+            onScanContradictions={handleScanContradictions}
+            onResolveContradiction={handleResolveContradiction}
+            onRecordReview={handleRecordReview}
+            onAddBenchmark={handleAddBenchmark}
+            onDeleteBenchmark={handleDeleteBenchmark}
+            onRunSelfTrain={handleQuickTrain}
+            onAddVocabulary={handleAddVocabulary}
+            onQuizVocabulary={handleQuizVocabulary}
+            onQuizGrammar={handleQuizGrammar}
+            onTriggerThought={handleTriggerThought}
+          />
+        )}
+
+        {activeTab === 'research' && (
+          <ResearchHub
+            state={state}
+            runningTaskId={runningTaskId}
+            onCreateTask={handleCreateResearchTask}
+            onPlanAutonomous10={handlePlanAutonomous10}
+            onRunTaskStep={handleRunResearchStep}
+            onPauseTask={handlePauseResearchTask}
+            onBoostPriority={handleBoostResearchPriority}
+            onDeleteTask={handleDeleteResearchTask}
+            onOfflineAnalyze={handleRunResearch}
+          />
+        )}
+
+        {activeTab === 'mind' && (
           <MindHub
             state={state}
             evolution={evolution}
+            snapshots={snapshots}
             isDark={isDark}
             onAskOrTeach={handleSendMessage}
             onAddRelation={handleAddRelation}
@@ -449,40 +683,10 @@ export default function App() {
             onRunQuickTrain={handleQuickTrain}
             onRunPruning={handleRunPruning}
             onNavigateCuriosity={handleNavigateCuriosity}
-          />
-        )}
-        {activeTab === 'sohbet' && (
-          <ChatView
-            state={state}
-            evolution={evolution}
-            isDark={isDark}
-            onSendMessage={handleSendMessage}
-            onFeedback={handleFeedback}
-            onTriggerThought={handleTriggerThought}
-            onRunQuickTrain={handleQuickTrain}
-            onToggleAutonomous={handleToggleAutonomous}
-            onToggleVoice={handleToggleVoice}
-          />
-        )}
-        {activeTab === 'ogrenme' && (
-          <LearningHub
-            state={state}
-            evolution={evolution}
-            snapshots={snapshots}
-            requestedSubTab={learningSubTab}
-            onRunBenchmark={handleRunBenchmark}
-            onScanContradictions={handleScanContradictions}
-            onResolveContradiction={handleResolveContradiction}
-            onRecordReview={handleRecordReview}
-            onAddBenchmark={handleAddBenchmark}
-            onDeleteBenchmark={handleDeleteBenchmark}
-            onRunSelfTrain={handleQuickTrain}
             onBulkTeach={handleBulkTeach}
-            onAddRelation={handleAddRelation}
             onInstallPack={handleInstallPack}
             onAddRule={handleAddRule}
             onDeleteRule={handleDeleteRule}
-            onDeleteConcept={handleDeleteConcept}
             onMergeDuplicates={handleMergeDuplicates}
             onRunResearch={handleRunResearch}
             onImportState={handleImportState}
@@ -491,14 +695,16 @@ export default function App() {
             onCreateSnapshot={handleCreateSnapshot}
             onRestoreSnapshot={handleRestoreSnapshot}
             onDeleteSnapshot={handleDeleteSnapshot}
-            onTriggerThought={handleTriggerThought}
+            onAddPersonalMemory={handleAddPersonalMemory}
+            onDeletePersonalMemory={handleDeletePersonalMemory}
+            onUpdateModelConfig={handleUpdateModelConfig}
           />
         )}
       </main>
 
       <footer className="hidden md:block border-t border-slate-200 dark:border-slate-800/80">
         <div className="max-w-[1400px] mx-auto px-6 py-3 flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
-          <span>Koza · Yerel dijital zihin · Sıfır dış API</span>
+          <span>Koza 4.0 · Yerel 5 katmanlı hafıza · API anahtarsız akademik araştırma</span>
           <button
             type="button"
             onClick={() => setIsDark((d) => !d)}
@@ -512,7 +718,7 @@ export default function App() {
 
       <nav
         aria-label="Ana gezinme"
-        className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-14 pb-safe border-t border-slate-200 dark:border-slate-800 bg-[#F6F8FB]/95 dark:bg-[#090C11]/95 grid grid-cols-3 items-center"
+        className="md:hidden fixed bottom-0 left-0 right-0 z-40 h-14 pb-safe border-t border-slate-200 dark:border-slate-800 bg-[#F6F8FB]/95 dark:bg-[#090C11]/95 grid grid-cols-4 items-center"
       >
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
@@ -521,7 +727,10 @@ export default function App() {
             <button
               key={item.id}
               type="button"
-              onClick={() => setActiveTab(item.id)}
+              onClick={() => {
+                if (item.id === 'home') setHomeMode('overview');
+                setActiveTab(item.id);
+              }}
               className={`h-full flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors cursor-pointer ${
                 active
                   ? 'text-[#D9822B] dark:text-[#E8A849]'

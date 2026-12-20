@@ -15,6 +15,7 @@ interface NeuralBrain3DProps {
   filter?: GraphFilter | 'conflict';
   pulseSpeed?: number;
   resetCameraKey?: number;
+  showCortex?: boolean;
 }
 
 interface Node3DRecord {
@@ -26,8 +27,10 @@ interface Node3DRecord {
   core: THREE.Mesh;
   shell: THREE.Mesh;
   ring: THREE.Mesh;
+  dendrites: THREE.LineSegments;
   coreMat: THREE.MeshStandardMaterial;
   ringMat: THREE.MeshStandardMaterial;
+  dendriteMat: THREE.LineBasicMaterial;
   targetPos: THREE.Vector3;
   baseRadius: number;
   phase: number;
@@ -41,11 +44,13 @@ interface Edge3DRecord {
   source: string;
   target: string;
   curve: THREE.QuadraticBezierCurve3;
-  line: THREE.Line;
-  lineMat: THREE.LineBasicMaterial;
+  mesh: THREE.Object3D;
+  mat: THREE.Material;
+  isTube: boolean;
   polarity: 1 | -1;
   verificationStatus: string;
   origin: string;
+  baseOpacity: number;
 }
 
 interface ActivePulse3D {
@@ -99,7 +104,7 @@ function getNodeColorHex(
   if (status === 'dogrulandi') return 0x10b981; // emerald verified
   if (origin === 'kullanici') return 0xe8a849; // amber user-taught
   if (origin === 'metin' || origin === 'paket') return 0x38bdf8; // sky knowledge
-  if (origin === 'cikarim' || origin === 'arastirma') return 0x818cf8; // indigo hypothesis
+  if (origin === 'cikarim' || origin === 'arastirma') return 0x818cf8; // indigo research/hypothesis
   return isDark ? 0xcbd5e1 : 0x475569; // slate neutral
 }
 
@@ -117,6 +122,197 @@ function detectSoftwareGl(): boolean {
   }
 }
 
+/**
+ * Multi-octave domain-warped cortical gyri/sulci ridge field.
+ * Produces organic winding folds resembling real cerebral cortex.
+ */
+function corticalFoldNoise(x: number, y: number, z: number): number {
+  const wx = x + 0.32 * Math.sin(y * 3.1 + z * 2.4);
+  const wy = y + 0.28 * Math.cos(z * 2.9 - x * 2.2);
+  const wz = z + 0.34 * Math.sin(x * 2.7 + y * 3.2);
+  const ridgeA = Math.sin(wx * 5.2 + Math.cos(wz * 4.4) * 1.4);
+  const ridgeB = Math.cos(wy * 5.6 - Math.sin(wx * 4.1) * 1.2);
+  const ridgeC = Math.sin((wx + wy + wz) * 3.6);
+  const raw = (ridgeA * 0.48 + ridgeB * 0.34 + ridgeC * 0.18);
+  // Sharpen sulci valleys and round gyri crowns
+  return Math.tanh(raw * 1.55) * 0.55 + Math.abs(raw) * 0.12;
+}
+
+/**
+ * Generates an anatomically sculpted left (-1) or right (+1) cerebral hemisphere
+ * with longitudinal fissure flattening, frontal/temporal/occipital proportions,
+ * Sylvian fissure indentation, and realistic gyri/sulci folds.
+ */
+function buildHemisphereGeometry(side: -1 | 1): THREE.BufferGeometry {
+  const geo = new THREE.SphereGeometry(1, 56, 42);
+  const pos = geo.attributes.position;
+
+  for (let i = 0; i < pos.count; i++) {
+    const ux = pos.getX(i);
+    const uy = pos.getY(i);
+    const uz = pos.getZ(i);
+
+    // Flatten medial wall cleanly so the two hemispheres form the longitudinal fissure
+    let x = ux;
+    if (ux * side < 0) {
+      x = ux * 0.22;
+    }
+
+    // Anatomical lobe proportions (anterior=+Z, posterior=-Z, superior=+Y)
+    let px = x * 4.25 + side * 0.58;
+    let py = uy * 4.75 + 0.35;
+    let pz = uz * 6.95;
+
+    // Slight frontal pole narrowing & height drop anteriorly
+    if (uz > 0.25) {
+      const f = (uz - 0.25) / 0.75;
+      px *= 1 - f * 0.14;
+      py *= 1 - f * 0.12;
+    }
+
+    // Occipital lobe tuck inferiorly & slight narrowing posteriorly
+    if (uz < -0.3) {
+      const b = (-uz - 0.3) / 0.7;
+      if (uy < 0) py += b * 1.45 * Math.abs(uy);
+      px *= 1 - b * 0.18;
+    }
+
+    // Temporal lobe lateral/inferior bulge (classic human brain silhouette!)
+    const tempWindow =
+      Math.exp(-Math.pow((uz - 0.08) / 0.42, 2)) *
+      Math.exp(-Math.pow((uy + 0.42) / 0.34, 2));
+    if (ux * side > 0) {
+      px += side * tempWindow * 1.15;
+    }
+    py -= tempWindow * 0.92;
+
+    // Subtle Sylvian (lateral) fissure indentation above temporal lobe
+    const sylvian =
+      Math.exp(-Math.pow((uy + 0.1 + uz * 0.14) / 0.11, 2)) *
+      Math.exp(-Math.pow((uz - 0.1) / 0.45, 2)) *
+      Math.max(0, ux * side);
+
+    // Apply cortical gyri & sulci folding more strongly on convex lateral/superior surface
+    const medialMask = THREE.MathUtils.clamp(Math.abs(ux) * 1.45, 0.22, 1.0);
+    const fold = corticalFoldNoise(ux * 1.15 + side * 0.4, uy * 1.05, uz * 1.25);
+    const foldAmp = 0.28 * medialMask;
+
+    const r = Math.max(0.1, Math.hypot(px - side * 0.58, py - 0.35, pz));
+    const nx = (px - side * 0.58) / r;
+    const ny = (py - 0.35) / r;
+    const nz = pz / r;
+
+    const disp = fold * foldAmp - sylvian * 0.48;
+    pos.setXYZ(i, px + nx * disp, py + ny * disp, pz + nz * disp);
+  }
+
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Generates a finely ridged (foliated) cerebellar hemisphere nestled under the occipital lobe.
+ */
+function buildCerebellumGeometry(side: -1 | 1): THREE.BufferGeometry {
+  const geo = new THREE.SphereGeometry(1, 32, 24);
+  const pos = geo.attributes.position;
+  for (let i = 0; i < pos.count; i++) {
+    const ux = pos.getX(i);
+    const uy = pos.getY(i);
+    const uz = pos.getZ(i);
+    const folia = Math.sin(uy * 26 + uz * 6) * 0.085;
+    const x = ux * 1.85 + side * 1.28;
+    const y = uy * 1.25 - 3.35;
+    const z = uz * 1.65 - 3.45;
+    pos.setXYZ(i, x + ux * folia * 0.6, y + uy * folia * 0.5, z + uz * folia);
+  }
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Generates a tapering brainstem (midbrain -> pons bulge -> medulla oblongata).
+ */
+function buildBrainstemGeometry(): THREE.BufferGeometry {
+  const pts: THREE.Vector2[] = [
+    new THREE.Vector2(0.05, -6.9),
+    new THREE.Vector2(0.62, -6.65),
+    new THREE.Vector2(0.76, -5.6),
+    new THREE.Vector2(0.95, -4.6),
+    new THREE.Vector2(1.22, -3.75), // pons anterior bulge
+    new THREE.Vector2(1.16, -3.05),
+    new THREE.Vector2(1.38, -2.2),
+    new THREE.Vector2(1.05, -1.65),
+  ];
+  const geo = new THREE.LatheGeometry(pts, 24);
+  // Subtle natural anterior tilt toward bottom
+  geo.rotateX(0.24);
+  geo.translate(0, 0.25, -1.35);
+  geo.computeVertexNormals();
+  return geo;
+}
+
+/**
+ * Generates radiating organic dendritic arbor branches around a single soma.
+ */
+function buildDendriteGeometry(seed: string): THREE.BufferGeometry {
+  const verts: number[] = [];
+  const branchCount = 6;
+  for (let i = 0; i < branchCount; i++) {
+    const theta = (i / branchCount) * Math.PI * 2 + hash3D(`${seed}dt${i}`) * 0.7;
+    const phi = Math.acos(2 * hash3D(`${seed}dp${i}`) - 1);
+    const dx = Math.sin(phi) * Math.cos(theta);
+    const dy = Math.cos(phi);
+    const dz = Math.sin(phi) * Math.sin(theta);
+
+    const startR = 0.95;
+    const midR = 1.9 + hash3D(`${seed}dm${i}`) * 0.65;
+    const endR = midR + 0.9 + hash3D(`${seed}de${i}`) * 0.6;
+
+    // Slight organic bend at mid segment
+    const jx = (hash3D(`${seed}jx${i}`) - 0.5) * 0.6;
+    const jy = (hash3D(`${seed}jy${i}`) - 0.5) * 0.6;
+    const jz = (hash3D(`${seed}jz${i}`) - 0.5) * 0.6;
+
+    const mx = dx * midR + jx;
+    const my = dy * midR + jy;
+    const mz = dz * midR + jz;
+
+    verts.push(dx * startR, dy * startR, dz * startR, mx, my, mz);
+
+    // Bifurcating secondary dendrite twigs
+    for (let twig = -1; twig <= 1; twig += 2) {
+      const tx = mx + dx * (endR - midR) * 0.75 + twig * 0.55 * (-dz);
+      const ty = my + dy * (endR - midR) * 0.75 + twig * 0.35;
+      const tz = mz + dz * (endR - midR) * 0.75 + twig * 0.55 * dx;
+      verts.push(mx, my, mz, tx, ty, tz);
+    }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(verts, 3));
+  return geo;
+}
+
+/**
+ * Computes a deterministic anatomical coordinate inside left or right cerebral cortex volume.
+ */
+function computeCorticalPosition(c: ConceptNode, idx: number, count: number): THREE.Vector3 {
+  const phi = Math.acos(1 - (2 * (idx + 0.5)) / Math.max(1, count));
+  const theta = Math.PI * (1 + Math.sqrt(5)) * idx;
+  const side = hash3D(c.id + 'hemi') >= 0.5 ? 1 : -1;
+
+  // Keep neurons tucked nicely inside the translucent cortical lobes
+  const shellR = c.origin === 'cekirdek' ? 0.55 : 0.72 + hash3D(c.id) * 0.22;
+  const rawX = Math.abs(Math.sin(phi) * Math.cos(theta));
+  const x = side * (0.95 + rawX * 2.95 * shellR);
+  const y = Math.cos(phi) * 3.15 * shellR + 0.35;
+  const z = Math.sin(phi) * Math.sin(theta) * 5.25 * shellR;
+
+  // Gently lift posterior nodes above cerebellum
+  const yAdj = z < -1.8 && y < -1.5 ? y + 1.35 : y;
+  return new THREE.Vector3(x, yAdj, z);
+}
+
 export function NeuralBrain3D({
   state,
   stage,
@@ -127,6 +323,7 @@ export function NeuralBrain3D({
   filter = 'all',
   pulseSpeed = 1,
   resetCameraKey = 0,
+  showCortex = true,
 }: NeuralBrain3DProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const stateRef = useRef(state);
@@ -137,10 +334,12 @@ export function NeuralBrain3D({
   const isDarkRef = useRef(isDark);
   const filterRef = useRef(filter);
   const speedRef = useRef(pulseSpeed);
+  const showCortexRef = useRef(showCortex);
 
   const rebuildGraphRef = useRef<(() => void) | null>(null);
   const focusCameraRef = useRef<((nodeId: string | null) => void) | null>(null);
   const updateThemeRef = useRef<((dark: boolean) => void) | null>(null);
+  const updateCortexVisRef = useRef<((show: boolean) => void) | null>(null);
 
   const [labels, setLabels] = useState<LabelProjection[]>([]);
   const [contextLost, setContextLost] = useState(false);
@@ -199,6 +398,10 @@ export function NeuralBrain3D({
     speedRef.current = pulseSpeed;
   }, [pulseSpeed]);
   useEffect(() => {
+    showCortexRef.current = showCortex;
+    updateCortexVisRef.current?.(showCortex);
+  }, [showCortex]);
+  useEffect(() => {
     focusCameraRef.current?.(null);
   }, [resetCameraKey]);
 
@@ -216,7 +419,7 @@ export function NeuralBrain3D({
     });
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.08;
+    renderer.toneMappingExposure = 1.12;
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(width, height);
     container.innerHTML = '';
@@ -239,18 +442,18 @@ export function NeuralBrain3D({
     canvas.addEventListener('webglcontextrestored', onContextRestored);
 
     const scene = new THREE.Scene();
-    const initialBg = isDarkRef.current ? 0x070a0f : 0xf2f5fa;
+    const initialBg = isDarkRef.current ? 0x06090e : 0xf1f5fa;
     scene.background = new THREE.Color(initialBg);
-    scene.fog = new THREE.FogExp2(initialBg, 0.022);
+    scene.fog = new THREE.FogExp2(initialBg, 0.02);
 
-    // Studio reflection map via RoomEnvironment (zero external assets)
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
     const envTex = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
     scene.environment = envTex;
     pmremGenerator.dispose();
 
-    const camera = new THREE.PerspectiveCamera(48, width / height, 0.1, 160);
-    camera.position.set(0, 4.5, 22);
+    // 3/4 lateral establishing view immediately showcasing both lobes, cerebellum & brainstem
+    const camera = new THREE.PerspectiveCamera(44, width / height, 0.1, 180);
+    camera.position.set(16.5, 5.2, 14.5);
 
     const controls = new OrbitControls(camera, canvas);
     controls.enableDamping = !isSoftwareGl;
@@ -258,47 +461,36 @@ export function NeuralBrain3D({
     controls.minDistance = 7;
     controls.maxDistance = 42;
     controls.enablePan = true;
+    controls.target.set(0, -0.3, -0.3);
 
-    // 3-point warm/cool studio lighting
-    const hemiLight = new THREE.HemisphereLight(0xbfd8ff, isDarkRef.current ? 0x0f172a : 0xdbe4f0, 0.9);
+    // 3-point warm/cool studio biological lighting
+    const hemiLight = new THREE.HemisphereLight(0xd4e6ff, isDarkRef.current ? 0x0d1526 : 0xd5dfed, 0.95);
     scene.add(hemiLight);
 
-    const keyLight = new THREE.DirectionalLight(0xffe7c2, 1.45);
+    const keyLight = new THREE.DirectionalLight(0xffe9ce, 1.55);
     keyLight.position.set(14, 18, 16);
     scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight(0x38bdf8, 0.95);
-    rimLight.position.set(-14, -8, -14);
+    const rimLight = new THREE.DirectionalLight(0x38bdf8, 1.2);
+    rimLight.position.set(-15, 4, -14);
     scene.add(rimLight);
 
-    // Subtle organic cortical reference rings (visual spatial grounding)
-    const haloGroup = new THREE.Group();
-    const outerRingGeo = new THREE.TorusGeometry(11.4, 0.025, 10, 96);
-    const outerRingMat = new THREE.MeshBasicMaterial({
-      color: isDarkRef.current ? 0x334155 : 0xcbd5e1,
-      transparent: true,
-      opacity: 0.35,
-    });
-    const outerRingA = new THREE.Mesh(outerRingGeo, outerRingMat);
-    outerRingA.rotation.x = Math.PI * 0.5;
-    haloGroup.add(outerRingA);
-    const outerRingB = new THREE.Mesh(outerRingGeo, outerRingMat);
-    outerRingB.rotation.set(Math.PI * 0.24, Math.PI * 0.18, 0);
-    haloGroup.add(outerRingB);
-    scene.add(haloGroup);
+    const underFill = new THREE.DirectionalLight(0x818cf8, 0.45);
+    underFill.position.set(0, -14, 6);
+    scene.add(underFill);
 
-    // Ambient distant synaptic dust cloud via InstancedMesh (depth cue)
-    const dustCount = 90;
-    const dustGeo = new THREE.SphereGeometry(0.06, 6, 6);
+    // Ambient distant neural dust cloud for spatial depth
+    const dustCount = 110;
+    const dustGeo = new THREE.SphereGeometry(0.055, 6, 6);
     const dustMat = new THREE.MeshBasicMaterial({
       color: isDarkRef.current ? 0x64748b : 0x94a3b8,
       transparent: true,
-      opacity: 0.42,
+      opacity: 0.36,
     });
     const dustMesh = new THREE.InstancedMesh(dustGeo, dustMat, dustCount);
     const dummy = new THREE.Object3D();
     for (let i = 0; i < dustCount; i++) {
-      const r = 10 + hash3D(`dr-${i}`) * 14;
+      const r = 10.5 + hash3D(`dr-${i}`) * 14;
       const theta = hash3D(`dt-${i}`) * Math.PI * 2;
       const phi = Math.acos(2 * hash3D(`dp-${i}`) - 1);
       dummy.position.set(
@@ -306,7 +498,7 @@ export function NeuralBrain3D({
         r * Math.cos(phi) * 0.72,
         r * Math.sin(phi) * Math.sin(theta),
       );
-      const s = 0.65 + hash3D(`ds-${i}`) * 0.95;
+      const s = 0.55 + hash3D(`ds-${i}`) * 0.95;
       dummy.scale.setScalar(s);
       dummy.updateMatrix();
       dustMesh.setMatrixAt(i, dummy.matrix);
@@ -316,42 +508,162 @@ export function NeuralBrain3D({
 
     const mindGroup = new THREE.Group();
     scene.add(mindGroup);
-    const edgesGroup = new THREE.Group();
-    mindGroup.add(edgesGroup);
-    const nodesGroup = new THREE.Group();
-    mindGroup.add(nodesGroup);
 
-    // Shared reusable geometries for multi-part composite neurons
-    const coreGeo = new THREE.SphereGeometry(1, 18, 16);
-    const shellGeo = new THREE.SphereGeometry(1.38, 18, 16);
-    const ringGeo = new THREE.TorusGeometry(1.58, 0.085, 8, 32);
-    const shellMatShared = new THREE.MeshPhysicalMaterial({
-      color: 0xe2e8f0,
-      roughness: 0.14,
-      metalness: 0.05,
-      clearcoat: 1.0,
+    // === ULTRA-REALISTIC ANATOMICAL CORTEX SHELL GROUP ===
+    const cortexGroup = new THREE.Group();
+    cortexGroup.visible = showCortexRef.current;
+    mindGroup.add(cortexGroup);
+
+    const cortexMat = new THREE.MeshPhysicalMaterial({
+      color: isDarkRef.current ? 0x9cc7f5 : 0x64748b,
+      emissive: isDarkRef.current ? 0x0c2d4d : 0x94a3b8,
+      emissiveIntensity: isDarkRef.current ? 0.35 : 0.08,
+      roughness: 0.24,
+      metalness: 0.06,
+      clearcoat: 0.85,
+      clearcoatRoughness: 0.16,
       transparent: true,
-      opacity: 0.18,
+      opacity: isDarkRef.current ? 0.16 : 0.14,
+      depthWrite: false,
+      side: THREE.FrontSide,
+    });
+
+    const sulciTraceMat = new THREE.MeshBasicMaterial({
+      color: isDarkRef.current ? 0x7dd3fc : 0x334155,
+      wireframe: true,
+      transparent: true,
+      opacity: isDarkRef.current ? 0.042 : 0.032,
       depthWrite: false,
     });
 
-    // Pooled traveling action potential pulse spheres (zero allocation in loop)
-    const maxPulses = 28;
-    const pulseGeo = new THREE.SphereGeometry(0.18, 10, 10);
-    const pulsePool: Array<{mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial}> = [];
+    const leftHemiGeo = buildHemisphereGeometry(-1);
+    const rightHemiGeo = buildHemisphereGeometry(1);
+    const leftHemi = new THREE.Mesh(leftHemiGeo, cortexMat);
+    const rightHemi = new THREE.Mesh(rightHemiGeo, cortexMat);
+    leftHemi.renderOrder = 3;
+    rightHemi.renderOrder = 3;
+    cortexGroup.add(leftHemi, rightHemi);
+
+    // Subtle delicate cortical mesh trace accentuating gyri ridges
+    const leftWire = new THREE.Mesh(leftHemiGeo, sulciTraceMat);
+    const rightWire = new THREE.Mesh(rightHemiGeo, sulciTraceMat);
+    cortexGroup.add(leftWire, rightWire);
+
+    // Foliated Cerebellum (Left & Right cerebellar hemispheres)
+    const cerebMat = new THREE.MeshPhysicalMaterial({
+      color: isDarkRef.current ? 0x93b4dc : 0x64748b,
+      emissive: isDarkRef.current ? 0x102a46 : 0x94a3b8,
+      emissiveIntensity: isDarkRef.current ? 0.28 : 0.06,
+      roughness: 0.3,
+      metalness: 0.05,
+      clearcoat: 0.65,
+      transparent: true,
+      opacity: isDarkRef.current ? 0.22 : 0.18,
+      depthWrite: false,
+    });
+    const leftCerebGeo = buildCerebellumGeometry(-1);
+    const rightCerebGeo = buildCerebellumGeometry(1);
+    const leftCereb = new THREE.Mesh(leftCerebGeo, cerebMat);
+    const rightCereb = new THREE.Mesh(rightCerebGeo, cerebMat);
+    leftCereb.renderOrder = 2;
+    rightCereb.renderOrder = 2;
+    cortexGroup.add(leftCereb, rightCereb);
+
+    // Sculpted Brainstem (pons + medulla)
+    const stemGeo = buildBrainstemGeometry();
+    const stemMesh = new THREE.Mesh(stemGeo, cerebMat);
+    stemMesh.renderOrder = 2;
+    cortexGroup.add(stemMesh);
+
+    // Corpus Callosum arched white-matter commissural bridge fibers (Left <-> Right)
+    const callosumGeos: THREE.TubeGeometry[] = [];
+    const callosumMat = new THREE.MeshStandardMaterial({
+      color: isDarkRef.current ? 0xdbeafe : 0x94a3b8,
+      emissive: isDarkRef.current ? 0x38bdf8 : 0x64748b,
+      emissiveIntensity: isDarkRef.current ? 0.18 : 0.05,
+      roughness: 0.35,
+      transparent: true,
+      opacity: isDarkRef.current ? 0.28 : 0.24,
+      depthWrite: false,
+    });
+    for (let i = 0; i < 9; i++) {
+      const zOff = (i - 4) * 0.62;
+      const archH = 1.45 - Math.abs(i - 4) * 0.1;
+      const curve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(-2.1, 0.05, zOff),
+        new THREE.Vector3(-0.9, archH, zOff),
+        new THREE.Vector3(0, archH + 0.18, zOff),
+        new THREE.Vector3(0.9, archH, zOff),
+        new THREE.Vector3(2.1, 0.05, zOff),
+      ]);
+      const tg = new THREE.TubeGeometry(curve, 16, 0.055, 6, false);
+      callosumGeos.push(tg);
+      const fiber = new THREE.Mesh(tg, callosumMat);
+      cortexGroup.add(fiber);
+    }
+
+    const edgesGroup = new THREE.Group();
+    mindGroup.add(edgesGroup);
+    const myelinGroup = new THREE.Group();
+    mindGroup.add(myelinGroup);
+    const nodesGroup = new THREE.Group();
+    mindGroup.add(nodesGroup);
+
+    // Shared reusable geometries for multi-part composite biological neurons
+    const coreGeo = new THREE.SphereGeometry(1, 18, 16);
+    const shellGeo = new THREE.SphereGeometry(1.42, 16, 14);
+    const ringGeo = new THREE.TorusGeometry(1.62, 0.075, 8, 32);
+    const myelinNodeGeo = new THREE.SphereGeometry(0.085, 8, 8);
+    const myelinMatShared = new THREE.MeshStandardMaterial({
+      color: isDarkRef.current ? 0xe0f2fe : 0x475569,
+      emissive: isDarkRef.current ? 0x38bdf8 : 0x0284c7,
+      emissiveIntensity: 0.25,
+      roughness: 0.3,
+      metalness: 0.25,
+      transparent: true,
+      opacity: 0.72,
+    });
+    const shellMatShared = new THREE.MeshPhysicalMaterial({
+      color: 0xe2e8f0,
+      roughness: 0.15,
+      metalness: 0.05,
+      clearcoat: 1.0,
+      transparent: true,
+      opacity: 0.16,
+      depthWrite: false,
+    });
+
+    // Pooled traveling action-potential comet spikes (Head + 2 glowing tail nodes each!)
+    const maxPulses = 20;
+    const headGeo = new THREE.SphereGeometry(0.16, 10, 10);
+    const tailGeo = new THREE.SphereGeometry(0.1, 8, 8);
+    const pulsePool: Array<{
+      head: THREE.Mesh;
+      headMat: THREE.MeshBasicMaterial;
+      tail1: THREE.Mesh;
+      tailMat1: THREE.MeshBasicMaterial;
+      tail2: THREE.Mesh;
+      tailMat2: THREE.MeshBasicMaterial;
+    }> = [];
     for (let i = 0; i < maxPulses; i++) {
-      const mat = new THREE.MeshBasicMaterial({color: 0x38bdf8, transparent: true, opacity: 0.95});
-      const mesh = new THREE.Mesh(pulseGeo, mat);
-      mesh.visible = false;
-      mindGroup.add(mesh);
-      pulsePool.push({mesh, mat});
+      const headMat = new THREE.MeshBasicMaterial({color: 0x38bdf8, transparent: true, opacity: 0.98});
+      const tailMat1 = new THREE.MeshBasicMaterial({color: 0x38bdf8, transparent: true, opacity: 0.58});
+      const tailMat2 = new THREE.MeshBasicMaterial({color: 0x38bdf8, transparent: true, opacity: 0.28});
+      const head = new THREE.Mesh(headGeo, headMat);
+      const tail1 = new THREE.Mesh(tailGeo, tailMat1);
+      const tail2 = new THREE.Mesh(tailGeo, tailMat2);
+      head.visible = false;
+      tail1.visible = false;
+      tail2.visible = false;
+      mindGroup.add(head, tail1, tail2);
+      pulsePool.push({head, headMat, tail1, tailMat1, tail2, tailMat2});
     }
 
     const nodeRecords = new Map<string, Node3DRecord>();
     const edgeRecords = new Map<string, Edge3DRecord>();
     const pickables: THREE.Object3D[] = [];
+    let myelinInstanced: THREE.InstancedMesh | null = null;
 
-    // Smooth camera focus interpolation state
     let transitionActive = false;
     controls.addEventListener('start', () => {
       transitionActive = false;
@@ -359,8 +671,8 @@ export function NeuralBrain3D({
 
     focusCameraRef.current = (nodeId: string | null) => {
       if (!nodeId) {
-        _vCamTarget.set(0, 0, 0);
-        _vCamDesired.set(0, 4.5, 22);
+        _vCamTarget.set(0, -0.3, -0.3);
+        _vCamDesired.set(16.5, 5.2, 14.5);
         transitionActive = true;
         return;
       }
@@ -368,19 +680,33 @@ export function NeuralBrain3D({
       if (!rec) return;
       _vCamTarget.copy(rec.targetPos);
       _vDir.copy(rec.targetPos).normalize();
-      if (_vDir.lengthSq() < 0.01) _vDir.set(0, 0.2, 1);
-      _vCamDesired.copy(rec.targetPos).addScaledVector(_vDir, 9.5);
-      _vCamDesired.y += 1.6;
+      if (_vDir.lengthSq() < 0.01) _vDir.set(0.6, 0.2, 0.8);
+      _vCamDesired.copy(rec.targetPos).addScaledVector(_vDir, 8.5);
+      _vCamDesired.y += 1.4;
       transitionActive = true;
     };
 
     updateThemeRef.current = (dark: boolean) => {
-      const bg = dark ? 0x070a0f : 0xf2f5fa;
+      const bg = dark ? 0x06090e : 0xf1f5fa;
       scene.background = new THREE.Color(bg);
-      scene.fog = new THREE.FogExp2(bg, 0.022);
-      outerRingMat.color.setHex(dark ? 0x334155 : 0xcbd5e1);
+      scene.fog = new THREE.FogExp2(bg, 0.02);
+      cortexMat.color.setHex(dark ? 0x9cc7f5 : 0x64748b);
+      cortexMat.emissive.setHex(dark ? 0x0c2d4d : 0x94a3b8);
+      cortexMat.emissiveIntensity = dark ? 0.35 : 0.08;
+      cortexMat.opacity = dark ? 0.16 : 0.14;
+      sulciTraceMat.color.setHex(dark ? 0x7dd3fc : 0x334155);
+      sulciTraceMat.opacity = dark ? 0.042 : 0.032;
+      cerebMat.color.setHex(dark ? 0x93b4dc : 0x64748b);
+      cerebMat.emissive.setHex(dark ? 0x102a46 : 0x94a3b8);
+      callosumMat.color.setHex(dark ? 0xdbeafe : 0x94a3b8);
+      callosumMat.emissive.setHex(dark ? 0x38bdf8 : 0x64748b);
+      myelinMatShared.color.setHex(dark ? 0xe0f2fe : 0x475569);
       dustMat.color.setHex(dark ? 0x64748b : 0x94a3b8);
-      hemiLight.groundColor.setHex(dark ? 0x0f172a : 0xdbe4f0);
+      hemiLight.groundColor.setHex(dark ? 0x0d1526 : 0xd5dfed);
+    };
+
+    updateCortexVisRef.current = (show: boolean) => {
+      cortexGroup.visible = show;
     };
 
     const rebuildGraph = () => {
@@ -392,26 +718,21 @@ export function NeuralBrain3D({
 
       const keepIds = new Set(concepts.map((c) => c.id));
 
-      // Dispose removed nodes
       for (const [id, rec] of nodeRecords.entries()) {
         if (!keepIds.has(id)) {
           nodesGroup.remove(rec.group);
+          rec.dendrites.geometry.dispose();
+          rec.dendriteMat.dispose();
           rec.coreMat.dispose();
           rec.ringMat.dispose();
           nodeRecords.delete(id);
         }
       }
 
-      // Compute deterministic organic 3D hemispheric-cortical distribution (Fibonacci sphere shell)
       const count = Math.max(1, concepts.length);
       concepts.forEach((c, idx) => {
-        const phi = Math.acos(1 - (2 * (idx + 0.5)) / count);
-        const theta = Math.PI * (1 + Math.sqrt(5)) * idx;
-        const radialSpread = 4.6 + (c.origin === 'cekirdek' ? 1.4 : 4.2) + hash3D(c.id) * 2.4;
-        const x = radialSpread * Math.sin(phi) * Math.cos(theta) * 1.18;
-        const y = radialSpread * Math.cos(phi) * 0.72;
-        const z = radialSpread * Math.sin(phi) * Math.sin(theta) * 0.92;
-        const radius = Math.min(0.82, 0.34 + Math.sqrt(c.frequency) * 0.08);
+        const pos = computeCorticalPosition(c, idx, count);
+        const radius = Math.min(0.46, 0.2 + Math.sqrt(c.frequency) * 0.05);
         const colorHex = getNodeColorHex(c.origin, c.verificationStatus, dark);
 
         const existing = nodeRecords.get(c.id);
@@ -419,23 +740,25 @@ export function NeuralBrain3D({
           existing.label = c.label;
           existing.origin = c.origin;
           existing.verificationStatus = c.verificationStatus;
-          existing.targetPos.set(x, y, z);
+          existing.targetPos.copy(pos);
           existing.baseRadius = radius;
           existing.energy = Math.max(existing.energy, c.activation);
           existing.coreMat.color.setHex(colorHex);
+          existing.coreMat.emissive.setHex(colorHex);
           existing.ringMat.color.setHex(colorHex);
+          existing.dendriteMat.color.setHex(colorHex);
           return;
         }
 
         const group = new THREE.Group();
-        group.position.set(x * 0.35, y * 0.35, z * 0.35);
+        group.position.copy(pos).multiplyScalar(0.5);
 
         const coreMat = new THREE.MeshStandardMaterial({
           color: colorHex,
           emissive: colorHex,
-          emissiveIntensity: 0.38,
-          roughness: 0.32,
-          metalness: 0.28,
+          emissiveIntensity: 0.48,
+          roughness: 0.28,
+          metalness: 0.22,
         });
         const core = new THREE.Mesh(coreGeo, coreMat);
         core.scale.setScalar(radius);
@@ -451,7 +774,7 @@ export function NeuralBrain3D({
         const ringMat = new THREE.MeshStandardMaterial({
           color: colorHex,
           roughness: 0.24,
-          metalness: 0.78,
+          metalness: 0.72,
           transparent: true,
           opacity: 0.85,
         });
@@ -459,6 +782,17 @@ export function NeuralBrain3D({
         ring.scale.setScalar(radius);
         ring.rotation.set(hash3D(c.id + 'rx') * Math.PI, hash3D(c.id + 'ry') * Math.PI, 0);
         group.add(ring);
+
+        // Organic radiating dendritic arbor branches around every neuron soma
+        const dendriteGeo = buildDendriteGeometry(c.id);
+        const dendriteMat = new THREE.LineBasicMaterial({
+          color: colorHex,
+          transparent: true,
+          opacity: 0.45,
+        });
+        const dendrites = new THREE.LineSegments(dendriteGeo, dendriteMat);
+        dendrites.scale.setScalar(radius * 0.92);
+        group.add(dendrites);
 
         nodesGroup.add(group);
         nodeRecords.set(c.id, {
@@ -470,46 +804,62 @@ export function NeuralBrain3D({
           core,
           shell,
           ring,
+          dendrites,
           coreMat,
           ringMat,
-          targetPos: new THREE.Vector3(x, y, z),
+          dendriteMat,
+          targetPos: pos,
           baseRadius: radius,
           phase: hash3D(c.id + 'p') * Math.PI * 2,
-          burst: 1.0,
+          burst: 0.9,
           energy: Math.max(0.45, c.activation),
           visible: true,
         });
       });
 
-      // Rebuild pickables list cleanly
       pickables.length = 0;
       for (const rec of nodeRecords.values()) pickables.push(rec.core);
 
-      // Rebuild curved 3D axons
+      // Clear previous axons & myelin beads
       for (const rec of edgeRecords.values()) {
-        edgesGroup.remove(rec.line);
-        rec.line.geometry.dispose();
-        rec.lineMat.dispose();
+        edgesGroup.remove(rec.mesh);
+        if (rec.mesh instanceof THREE.Mesh || rec.mesh instanceof THREE.Line) {
+          rec.mesh.geometry.dispose();
+        }
+        rec.mat.dispose();
       }
       edgeRecords.clear();
+      if (myelinInstanced) {
+        myelinGroup.remove(myelinInstanced);
+        myelinInstanced.dispose();
+        myelinInstanced = null;
+      }
 
-      for (const e of st.edges) {
+      const sortedEdges = [...st.edges].sort((a, b) => b.weight - a.weight);
+      const myelinPositions: THREE.Vector3[] = [];
+      let tubeCount = 0;
+
+      for (const e of sortedEdges) {
         const a = nodeRecords.get(e.source);
         const b = nodeRecords.get(e.target);
         if (!a || !b) continue;
         _vA.copy(a.targetPos);
         _vB.copy(b.targetPos);
         _vMid.addVectors(_vA, _vB).multiplyScalar(0.5);
-        const bend = (hash3D(e.id) - 0.5) * 3.2;
-        _vCtrl.copy(_vMid).addScaledVector(_vUp, bend);
-        // Subtle radial bow outward so axons don't cut bluntly through core
-        const outLen = _vCtrl.length();
-        if (outLen > 0.1) _vCtrl.multiplyScalar(1 + 0.12);
+
+        // Arch inter-hemispheric axons smoothly through corpus callosum ridge
+        const crossesMidline = Math.sign(_vA.x) !== Math.sign(_vB.x);
+        const bend = (hash3D(e.id) - 0.5) * 1.9;
+        _vCtrl.copy(_vMid).addScaledVector(_vUp, crossesMidline ? Math.max(0.95, Math.abs(bend)) : bend);
 
         const curve = new THREE.QuadraticBezierCurve3(_vA.clone(), _vCtrl.clone(), _vB.clone());
-        const pts = curve.getPoints(18);
-        const geo = new THREE.BufferGeometry().setFromPoints(pts);
-        const polarity: 1 | -1 = e.polarity === -1 || e.relation === 'opposite' || e.verificationStatus === 'celiskili' ? -1 : 1;
+        const polarity: 1 | -1 =
+          e.polarity === -1 ||
+          e.relation === 'opposite' ||
+          e.relation === 'contradicts' ||
+          e.verificationStatus === 'celiskili'
+            ? -1
+            : 1;
         const edgeColor =
           polarity === -1
             ? 0xf43f5e
@@ -521,31 +871,89 @@ export function NeuralBrain3D({
                   ? 0x64748b
                   : 0x94a3b8;
 
-        const lineMat = new THREE.LineBasicMaterial({
-          color: edgeColor,
-          transparent: true,
-          opacity: polarity === -1 ? 0.72 : Math.min(0.75, 0.22 + e.weight * 0.45),
+        const useTube =
+          tubeCount < 38 &&
+          (polarity === -1 || e.verificationStatus === 'dogrulandi' || e.weight >= 0.58 || crossesMidline);
+
+        if (useTube) {
+          tubeCount += 1;
+          const tubeRadius = Math.max(0.018, 0.016 + e.myelination * 0.022);
+          const geo = new THREE.TubeGeometry(curve, 14, tubeRadius, 6, false);
+          const baseOpacity = polarity === -1 ? 0.85 : Math.min(0.78, 0.34 + e.weight * 0.4);
+          const mat = new THREE.MeshStandardMaterial({
+            color: edgeColor,
+            emissive: edgeColor,
+            emissiveIntensity: polarity === -1 ? 0.45 : e.verificationStatus === 'dogrulandi' ? 0.25 : 0.12,
+            roughness: 0.35,
+            metalness: 0.15,
+            transparent: true,
+            opacity: baseOpacity,
+          });
+          const mesh = new THREE.Mesh(geo, mat);
+          edgesGroup.add(mesh);
+          edgeRecords.set(e.id, {
+            id: e.id,
+            source: e.source,
+            target: e.target,
+            curve,
+            mesh,
+            mat,
+            isTube: true,
+            polarity,
+            verificationStatus: e.verificationStatus,
+            origin: e.origin,
+            baseOpacity,
+          });
+
+          // Place subtle myelin beads along major axons (Nodes of Ranvier cadence)
+          if (e.myelination >= 0.45) {
+            myelinPositions.push(curve.getPoint(0.28), curve.getPoint(0.5), curve.getPoint(0.72));
+          }
+        } else {
+          const pts = curve.getPoints(16);
+          const geo = new THREE.BufferGeometry().setFromPoints(pts);
+          const baseOpacity = polarity === -1 ? 0.72 : Math.min(0.52, 0.16 + e.weight * 0.32);
+          const mat = new THREE.LineBasicMaterial({
+            color: edgeColor,
+            transparent: true,
+            opacity: baseOpacity,
+          });
+          const line = new THREE.Line(geo, mat);
+          edgesGroup.add(line);
+          edgeRecords.set(e.id, {
+            id: e.id,
+            source: e.source,
+            target: e.target,
+            curve,
+            mesh: line,
+            mat,
+            isTube: false,
+            polarity,
+            verificationStatus: e.verificationStatus,
+            origin: e.origin,
+            baseOpacity,
+          });
+        }
+      }
+
+      if (myelinPositions.length > 0) {
+        myelinInstanced = new THREE.InstancedMesh(myelinNodeGeo, myelinMatShared, myelinPositions.length);
+        const mDummy = new THREE.Object3D();
+        myelinPositions.forEach((p, idx) => {
+          mDummy.position.copy(p);
+          mDummy.scale.setScalar(0.55);
+          mDummy.updateMatrix();
+          myelinInstanced!.setMatrixAt(idx, mDummy.matrix);
         });
-        const line = new THREE.Line(geo, lineMat);
-        edgesGroup.add(line);
-        edgeRecords.set(e.id, {
-          id: e.id,
-          source: e.source,
-          target: e.target,
-          curve,
-          line,
-          lineMat,
-          polarity,
-          verificationStatus: e.verificationStatus,
-          origin: e.origin,
-        });
+        myelinInstanced.computeBoundingSphere();
+        myelinGroup.add(myelinInstanced);
       }
     };
 
     rebuildGraphRef.current = rebuildGraph;
     rebuildGraph();
 
-    // Raycasting setup (strictly layer 1 for zero overhead)
+    // Raycasting strictly on layer 1 (neuron cores)
     const raycaster = new THREE.Raycaster();
     raycaster.layers.set(1);
     const pointer = new THREE.Vector2();
@@ -577,7 +985,7 @@ export function NeuralBrain3D({
 
     const onPointerUp = (ev: PointerEvent) => {
       const moveDist = Math.hypot(ev.clientX - pointerDownPos.x, ev.clientY - pointerDownPos.y);
-      if (moveDist > 6) return; // user was orbiting, not clicking
+      if (moveDist > 6) return;
       updatePointer(ev);
       raycaster.setFromCamera(pointer, camera);
       const hits = raycaster.intersectObjects(pickables, false);
@@ -595,7 +1003,6 @@ export function NeuralBrain3D({
     canvas.addEventListener('pointerdown', onPointerDown);
     canvas.addEventListener('pointerup', onPointerUp);
 
-    // ResizeObserver for crisp responsive viewport
     const ro = new ResizeObserver(() => {
       const w = Math.max(1, container.clientWidth);
       const h = Math.max(1, container.clientHeight);
@@ -605,7 +1012,6 @@ export function NeuralBrain3D({
     });
     ro.observe(container);
 
-    // Animation loop with software WebGL fence pacing
     let frameId = 0;
     let disposed = false;
     let lastTime = performance.now();
@@ -645,12 +1051,13 @@ export function NeuralBrain3D({
       const spd = speedRef.current;
       const dark = isDarkRef.current;
 
-      // Gentle cortical breathing rotation when idle
+      // Gentle slow rotation showcasing anatomical hemispheres + subtle biological breathing pulse
       if (!selId) {
-        mindGroup.rotation.y += dt * 0.055;
+        mindGroup.rotation.y += dt * 0.065;
       }
-      haloGroup.rotation.y -= dt * 0.018;
-      dustMesh.rotation.y += dt * 0.01;
+      const breathe = 1 + Math.sin(t * 1.15) * 0.012;
+      cortexGroup.scale.setScalar(breathe);
+      dustMesh.rotation.y += dt * 0.009;
 
       if (transitionActive) {
         controls.target.x = THREE.MathUtils.damp(controls.target.x, _vCamTarget.x, 4.5, dt);
@@ -665,9 +1072,9 @@ export function NeuralBrain3D({
       }
       controls.update();
 
-      // Spontaneous resting-state spike so the digital mind feels alive
+      // Gentle resting-state neural firing
       const edgeArr = Array.from(edgeRecords.values());
-      if (edgeArr.length > 0 && now - lastAmbientAt > 1700 / spd) {
+      if (edgeArr.length > 0 && now - lastAmbientAt > 1450 / spd) {
         lastAmbientAt = now;
         const pick = edgeArr[Math.floor(Math.random() * edgeArr.length)];
         pulsesQueueRef.current.push({
@@ -676,13 +1083,13 @@ export function NeuralBrain3D({
           source: pick.source,
           target: pick.target,
           localStart: now,
-          durationMs: Math.round(1050 / spd),
+          durationMs: Math.round(980 / spd),
           kind: pick.polarity === -1 ? 'conflict' : pick.origin === 'cikarim' ? 'inferred' : 'spike',
-          strength: 0.72,
+          strength: 0.78,
         });
       }
 
-      // Smoothly animate multi-part neurons
+      // Animate neurons inside cortical volume
       for (const rec of nodeRecords.values()) {
         const isSel = rec.id === selId;
         const isHov = rec.id === hoveredId;
@@ -700,29 +1107,30 @@ export function NeuralBrain3D({
                   : isHot || isSel || rec.burst > 0.12;
         rec.visible = vis;
 
-        // Smooth glide toward target cortical coordinate + subtle drift
-        const driftY = Math.sin(t * 0.9 + rec.phase) * 0.18;
+        const driftY = Math.sin(t * 0.9 + rec.phase) * 0.08;
         rec.group.position.x = THREE.MathUtils.damp(rec.group.position.x, rec.targetPos.x, 3.2, dt);
         rec.group.position.y = THREE.MathUtils.damp(rec.group.position.y, rec.targetPos.y + driftY, 3.2, dt);
         rec.group.position.z = THREE.MathUtils.damp(rec.group.position.z, rec.targetPos.z, 3.2, dt);
 
-        rec.burst = Math.max(0, rec.burst - dt * 1.15);
+        rec.burst = Math.max(0, rec.burst - dt * 1.1);
         rec.energy = Math.max(0.15, rec.energy * (1 - dt * 0.45));
 
-        const scaleBoost = 1 + (isSel ? 0.34 : isHov ? 0.2 : isHot ? 0.14 : 0) + rec.burst * 0.28;
+        const scaleBoost = 1 + (isSel ? 0.42 : isHov ? 0.24 : isHot ? 0.16 : 0) + rec.burst * 0.34;
         rec.core.scale.setScalar(rec.baseRadius * scaleBoost);
         rec.shell.scale.setScalar(rec.baseRadius * (scaleBoost + 0.08));
-        rec.ring.scale.setScalar(rec.baseRadius * (scaleBoost + 0.05));
-        rec.ring.rotation.z += dt * (isHot || isSel ? 1.4 : 0.32);
+        rec.ring.scale.setScalar(rec.baseRadius * (scaleBoost + 0.06));
+        rec.ring.rotation.z += dt * (isHot || isSel ? 1.5 : 0.35);
+        rec.dendrites.scale.setScalar(rec.baseRadius * (0.95 + (isSel || isHot ? 0.25 : 0)));
 
         rec.coreMat.emissiveIntensity =
-          (vis ? 0.32 : 0.05) + (isSel ? 0.95 : isHot ? 0.65 : 0) + rec.burst * 0.9;
+          (vis ? 0.42 : 0.05) + (isSel ? 1.15 : isHot ? 0.78 : 0) + rec.burst * 1.05;
         rec.coreMat.transparent = !vis;
-        rec.coreMat.opacity = vis ? 1 : 0.14;
-        rec.ringMat.opacity = vis ? (isSel || isHot ? 0.98 : 0.62) : 0.1;
+        rec.coreMat.opacity = vis ? 1 : 0.12;
+        rec.ringMat.opacity = vis ? (isSel || isHot ? 0.98 : 0.62) : 0.08;
+        rec.dendriteMat.opacity = vis ? (isSel || isHot ? 0.85 : 0.38) : 0.05;
       }
 
-      // Highlight connected / selected axons
+      // Update axon visibility & highlight active pathways
       for (const e of edgeRecords.values()) {
         const isFocus =
           e.source === selId ||
@@ -738,56 +1146,69 @@ export function NeuralBrain3D({
               : filt === 'inferred'
                 ? e.origin === 'cikarim' || e.origin === 'arastirma'
                 : isFocus || (nodeRecords.get(e.source)?.visible && nodeRecords.get(e.target)?.visible);
-        e.line.visible = Boolean(show);
+        e.mesh.visible = Boolean(show);
         if (show) {
-          e.lineMat.opacity = isFocus
-            ? 0.95
-            : e.polarity === -1
-              ? 0.62
-              : dark
-                ? 0.26
-                : 0.32;
+          const op = isFocus ? 0.96 : e.baseOpacity * (dark ? 0.92 : 1.0);
+          (e.mat as THREE.Material & {opacity: number}).opacity = op;
         }
       }
 
-      // Update pooled action-potential pulse spheres along exact 3D Bézier curves
+      // Update pooled comet-tail action potentials streaking along 3D curves
       for (let i = 0; i < pulsePool.length; i++) {
-        pulsePool[i].mesh.visible = false;
+        pulsePool[i].head.visible = false;
+        pulsePool[i].tail1.visible = false;
+        pulsePool[i].tail2.visible = false;
       }
       const nextQueue: ActivePulse3D[] = [];
       let usedIdx = 0;
       for (const p of pulsesQueueRef.current) {
         const effDur = Math.max(220, p.durationMs / spd);
         const prog = (now - p.localStart) / effDur;
-        if (prog > 1.05) continue;
+        if (prog > 1.08) continue;
         nextQueue.push(p);
         if (prog < 0 || usedIdx >= maxPulses) continue;
         const edge = edgeRecords.get(p.edgeId);
-        if (!edge || !edge.line.visible) continue;
-        const clamped = Math.min(1, prog);
-        edge.curve.getPoint(clamped, _vA);
+        if (!edge || !edge.mesh.visible) continue;
+
         const slot = pulsePool[usedIdx++];
-        slot.mesh.visible = true;
-        slot.mesh.position.copy(_vA);
-        const pulseScale = 0.7 + Math.sin(clamped * Math.PI) * 0.65;
-        slot.mesh.scale.setScalar(pulseScale);
         if (p.kind === 'conflict') _col.setHex(0xf43f5e);
         else if (p.kind === 'growth') _col.setHex(0xf6c46d);
         else if (p.kind === 'ltp') _col.setHex(0x34d393);
         else if (p.kind === 'inferred') _col.setHex(0x818cf8);
         else _col.setHex(0x38bdf8);
-        slot.mat.color.copy(_col);
+
+        const clamped = Math.min(1, prog);
+        edge.curve.getPoint(clamped, _vA);
+        slot.head.visible = true;
+        slot.head.position.copy(_vA);
+        slot.head.scale.setScalar(0.68 + Math.sin(clamped * Math.PI) * 0.65);
+        slot.headMat.color.copy(_col);
+
+        if (clamped > 0.05) {
+          edge.curve.getPoint(Math.max(0, clamped - 0.045), _vA);
+          slot.tail1.visible = true;
+          slot.tail1.position.copy(_vA);
+          slot.tail1.scale.setScalar(0.65);
+          slot.tailMat1.color.copy(_col);
+        }
+        if (clamped > 0.1) {
+          edge.curve.getPoint(Math.max(0, clamped - 0.095), _vA);
+          slot.tail2.visible = true;
+          slot.tail2.position.copy(_vA);
+          slot.tail2.scale.setScalar(0.45);
+          slot.tailMat2.color.copy(_col);
+        }
 
         if (clamped > 0.94) {
           const targetRec = nodeRecords.get(p.target);
-          if (targetRec) targetRec.burst = Math.max(targetRec.burst, 0.75);
+          if (targetRec) targetRec.burst = Math.max(targetRec.burst, 0.85);
         }
       }
       pulsesQueueRef.current = nextQueue;
 
       renderer.render(scene, camera);
 
-      // Sync crisp semantic HTML labels at ~14Hz (zero DOM thrash)
+      // Sync crisp semantic HTML labels at ~14Hz
       if (now - lastLabelSyncAt > 72) {
         lastLabelSyncAt = now;
         const w = container.clientWidth;
@@ -799,10 +1220,10 @@ export function NeuralBrain3D({
           const isHov = rec.id === hoveredId;
           const isHot = activeSet.has(rec.id) || st.lastSignalIds.includes(rec.id);
           const isConflict = rec.verificationStatus === 'celiskili';
-          if (!isSel && !isHov && !isHot && !isConflict && rec.baseRadius < 0.56) continue;
+          if (!isSel && !isHov && !isHot && !isConflict && rec.baseRadius < 0.34) continue;
 
           rec.group.getWorldPosition(_vProj);
-          _vProj.y += rec.baseRadius + 0.55;
+          _vProj.y += rec.baseRadius + 0.42;
           _vProj.project(camera);
           if (_vProj.z > 1 || _vProj.z < -1) continue;
           const sx = (_vProj.x * 0.5 + 0.5) * w;
@@ -841,32 +1262,52 @@ export function NeuralBrain3D({
       canvas.removeEventListener('webglcontextlost', onContextLost);
       canvas.removeEventListener('webglcontextrestored', onContextRestored);
       controls.dispose();
+      leftHemiGeo.dispose();
+      rightHemiGeo.dispose();
+      leftCerebGeo.dispose();
+      rightCerebGeo.dispose();
+      stemGeo.dispose();
+      cortexMat.dispose();
+      sulciTraceMat.dispose();
+      cerebMat.dispose();
+      callosumGeos.forEach((g) => g.dispose());
+      callosumMat.dispose();
       coreGeo.dispose();
       shellGeo.dispose();
       ringGeo.dispose();
+      myelinNodeGeo.dispose();
+      myelinMatShared.dispose();
       shellMatShared.dispose();
-      pulseGeo.dispose();
-      pulsePool.forEach((p) => p.mat.dispose());
-      outerRingGeo.dispose();
-      outerRingMat.dispose();
+      headGeo.dispose();
+      tailGeo.dispose();
+      pulsePool.forEach((p) => {
+        p.headMat.dispose();
+        p.tailMat1.dispose();
+        p.tailMat2.dispose();
+      });
       dustGeo.dispose();
       dustMat.dispose();
       envTex.dispose();
       for (const rec of nodeRecords.values()) {
+        rec.dendrites.geometry.dispose();
+        rec.dendriteMat.dispose();
         rec.coreMat.dispose();
         rec.ringMat.dispose();
       }
       for (const rec of edgeRecords.values()) {
-        rec.line.geometry.dispose();
-        rec.lineMat.dispose();
+        if (rec.mesh instanceof THREE.Mesh || rec.mesh instanceof THREE.Line) {
+          rec.mesh.geometry.dispose();
+        }
+        rec.mat.dispose();
       }
+      if (myelinInstanced) myelinInstanced.dispose();
       renderer.dispose();
     };
   }, []);
 
   if (contextLost) {
     return (
-      <div className="w-full h-full flex items-center justify-center bg-slate-100 dark:bg-[#070A0F] text-sm text-slate-600 dark:text-slate-300 px-6 text-center">
+      <div className="w-full h-full flex items-center justify-center bg-slate-100 dark:bg-[#06090E] text-sm text-slate-600 dark:text-slate-300 px-6 text-center">
         3D görünüm bağlamı yenileniyor. İsterseniz alttaki çubuktan 2D görünüme geçebilirsiniz.
       </div>
     );
@@ -874,8 +1315,7 @@ export function NeuralBrain3D({
 
   return (
     <div className="relative w-full h-full overflow-hidden">
-      <div ref={mountRef} className="w-full h-full" aria-label="Koza 3D yaşayan nöral zihin" />
-      {/* Crisp semantic HTML labels projected above active/selected 3D neurons */}
+      <div ref={mountRef} className="w-full h-full" aria-label="Koza gerçekçi 3D biyolojik beyin ve nöral ağ" />
       <div className="pointer-events-none absolute inset-0 overflow-hidden">
         {labels.map((lbl) => (
           <div
