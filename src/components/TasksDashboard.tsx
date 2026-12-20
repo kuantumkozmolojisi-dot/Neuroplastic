@@ -360,7 +360,7 @@ export function TasksDashboard(props: TasksDashboardProps) {
                   }`}
                 />
                 {backendHealth.connected && backendHealth.backgroundWorkerActive
-                  ? 'Backend görev işçisi hazır (sunucu süreci çalışırken)'
+                  ? 'Backend erişilebilir; tarayıcı görev kuyruğu henüz senkronize değil'
                   : 'Tarayıcı Modu (Statik barındırmada görevler yalnızca sekme açıkken yürütülür)'}
               </span>
               <span className="text-slate-300 dark:text-slate-700">|</span>
