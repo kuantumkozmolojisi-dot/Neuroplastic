@@ -90,6 +90,30 @@ test('backend enforces auth/CORS, queues tasks and restores them after restart',
   const pausedBody = await paused.json() as {task: {pausedByUser?: boolean}};
   assert.equal(pausedBody.task.pausedByUser, true);
 
+  const resumed = await fetch(`${baseUrl}/api/agent/tasks/${createdBody.task.id}`, {
+    method: 'PATCH',
+    headers: authHeaders(),
+    body: JSON.stringify({action: 'resume'}),
+  });
+  assert.equal(resumed.status, 200);
+  const resumedBody = await resumed.json() as {task: {status: string; pausedByUser?: boolean}};
+  assert.equal(resumedBody.task.status, 'planlandi');
+  assert.equal(resumedBody.task.pausedByUser, false);
+
+  const retried = await fetch(`${baseUrl}/api/agent/tasks/${createdBody.task.id}`, {
+    method: 'PATCH',
+    headers: authHeaders(),
+    body: JSON.stringify({action: 'retry'}),
+  });
+  assert.equal(retried.status, 200);
+
+  const pausedAgain = await fetch(`${baseUrl}/api/agent/tasks/${createdBody.task.id}`, {
+    method: 'PATCH',
+    headers: authHeaders(),
+    body: JSON.stringify({action: 'pause'}),
+  });
+  assert.equal(pausedAgain.status, 200);
+
   await stopServer();
   await startServer();
 
