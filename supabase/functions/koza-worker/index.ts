@@ -326,7 +326,8 @@ Deno.serve(async (request: Request) => {
   if (!supabaseUrl || !anonKey) {
     return Response.json({error:"worker_environment_missing"}, {status:500, headers:corsHeaders});
   }
-  const token = request.headers.get("x-koza-worker-token")?.replace(/^Bearer\s+/i, "") ?? "";
+  const payload = await request.json().catch(() => ({}));
+  const token = typeof payload?.workerToken === "string" ? payload.workerToken : "";
   if (!token) return Response.json({error:"unauthorized"}, {status:401, headers:corsHeaders});
 
   try {
