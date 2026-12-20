@@ -49,8 +49,11 @@ export function applyExperienceLearning(params: {
   );
 
   // 2. Procedural layer reinforcement based on audit outcome + novel discovery
-  const positiveOutcome = audit.passed && (novelConclusionsCount > 0 || board.specialistContributions.length > 0);
-  const deltaWeight = positiveOutcome ? 0.03 : -0.04;
+  const verifiedProgress = novelConclusionsCount > 0 || promotedFacts + promotedRules > 0;
+  const positiveOutcome = audit.passed && verifiedProgress;
+  const negativeOutcome = !audit.passed;
+  // Neutral sessions neither reward nor punish a strategy: only verified progress changes weight.
+  const deltaWeight = positiveOutcome ? 0.03 : negativeOutcome ? -0.04 : 0;
   const nextProcedural = prevMemory.procedural.map((strat) => {
     if (strat.id !== strategyId) return strat;
     return {
@@ -58,30 +61,17 @@ export function applyExperienceLearning(params: {
       weight: Number(Math.max(0.15, Math.min(0.99, strat.weight + deltaWeight)).toFixed(2)),
       usageCount: strat.usageCount + 1,
       successCount: strat.successCount + (positiveOutcome ? 1 : 0),
-      failureCount: strat.failureCount + (positiveOutcome ? 0 : 1),
+      failureCount: strat.failureCount + (negativeOutcome ? 1 : 0),
       lastUpdatedAt: now,
     };
   });
 
   // 3. Episodic layer record
   const lessonLearned = !audit.passed
-    ? `${audit.blockedFromSemanticCount} hatalı/kanıtsız parça engellendi; daha sıkı ön kanıt doğrulaması gerekiyor.`
-    : novelConclusionsCount > 0
-      ? `"${strategyId}" stratejisi ${novelConclusionsCount} yeni çıkarım üretti ve semantik bellek ${promotedFacts} olgu / ${promotedRules} kural kazandı.`
-      : `Görev "${strategyId}" ile tamamlandı; uzman bulguları episodik belleğe işlendi.`;
-
-  const nextEpisodic = appendEpisodeToMemory(prevMemory, {
-    id: `ep-${now.toString(36)}`,
-    timestamp: now,
-    goal: perception.goal.slice(0, 140),
-    intent: perception.intent,
-    cyclesRun: plan.cyclesRun,
-    novelConclusionsCount,
-    auditPassed: audit.passed,
-    blockedFalseClaims: audit.blockedFromSemanticCount,
-    overallConfidence,
-    lessonLearned,
-  });
+    ? `${audit.blockedFromSemanticCount} hatalı/kanıtsız parça engellendi; strateji başarısız denetim nedeniyle ağırlık kaybetti.`
+    : positiveOutcome
+      ? `"${strategyId}" stratejisi ${novelConclusionsCount} yeni çıkarım üretti; semantik bellek ${promotedFacts} olgu / ${promotedRules} kural kazandı.`
+      : `"${strategyId}" oturumunda yeni doğrulanmış bilgi oluşmadı; strateji ağırlığı nötr bırakıldı.`;
 
   // 4. Working layer bounded snapshot (7±2 capacity = max 9 entities)
   const nextWorking = {

@@ -130,11 +130,14 @@ export interface AcraSpecialistContribution {
   proposedRules: AcraRule[];
   findings: string[];
   confidence: number;
+  /** Transparent deterministic routing telemetry; not a model-confidence claim. */
+  routingScore?: number;
+  routingReasons?: string[];
+  /** Findings without proposition-level evidence remain heuristic. */
+  evidenceGrade?: 'heuristic' | 'input_or_memory_derived';
   auditStatus: AuditStatus;
   rejectionReason?: string;
-}
-
-export interface AcraBlackboard {
+} {
   sessionId: string;
   goal: string;
   activeCycle: number;

@@ -9,6 +9,7 @@ import {
 } from './types';
 import {AcraEventBus, addPropositionToBlackboard} from './acraBlackboard';
 import {ACRA_AGENT_PROFILES} from './acraAgentRegistry';
+import {scoreAcraAgentRouting} from './acraAgentRouter';
 import {normalizeEntityKey} from './acraPerception';
 import {
   compareWordsLexicalAndSemantic,
@@ -42,10 +43,14 @@ export function runAcraSpecialists(params: {
   const {input, perception, board, bus, cycle, memory, selectedAgentIds} = params;
   const contributions: AcraSpecialistContribution[] = [];
   const fInput = foldTurkish(input);
-  const shouldRun = (id: string, defaultCond: boolean) =>
-    selectedAgentIds && selectedAgentIds.length > 0
-      ? selectedAgentIds.includes(id)
-      : defaultCond;
+  const routingDecisions = scoreAcraAgentRouting(input, perception);
+  const shouldRun = (id: string, defaultCond: boolean) => {
+    if (selectedAgentIds && selectedAgentIds.length > 0) {
+      return selectedAgentIds.includes(id);
+    }
+    const decision = routingDecisions.find((route) => route.agentId === id);
+    return defaultCond || Boolean(decision?.selected);
+  };
 
   // Specialist 0: Taramacı v5.5 — Fast Lexical Word-Listing & Specialist Distribution
   let rapidWordMap: ReturnType<typeof runRapidWordIndexAndDispatch> | undefined;
@@ -733,6 +738,18 @@ export function runAcraSpecialists(params: {
     };
     contributions.push(contrib);
     bus.publish(cycle, 'uzman_raporu', contrib.agentName, contrib.summary);
+  }
+
+  // Attach transparent routing/evidence metadata to every dispatched specialist.
+  for (const contribution of contributions) {
+    const decision = routingDecisions.find((route) => route.agentId === contribution.agentId);
+    contribution.routingScore = decision?.score ?? 0;
+    contribution.routingReasons =
+      decision?.reasons.length ? decision.reasons : ['Mevcut uzman çağrı koşulu sağlandı.'];
+    contribution.evidenceGrade =
+      contribution.proposedPropositions.length > 0 || contribution.proposedRules.length > 0
+        ? 'input_or_memory_derived'
+        : 'heuristic';
   }
 
   return contributions;

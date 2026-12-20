@@ -58,6 +58,20 @@ export function auditReasoningSession(
       continue;
     }
 
+    // Findings-only specialists provide useful analysis, but without a proposition
+    // that can be checked against premises they are not verified knowledge.
+    if (contrib.proposedPropositions.length === 0) {
+      contrib.auditStatus = 'ihtiyatli';
+      contrib.rejectionReason =
+        'Yalnızca analiz bulgusu sunuldu; öncül düzeyinde doğrulanabilir önerme bulunmadığı için kesin bilgi olarak onaylanmadı.';
+      findings.push({
+        targetId: contrib.agentId,
+        status: 'ihtiyatli',
+        reason: contrib.rejectionReason,
+      });
+      continue;
+    }
+
     let conflictFound = false;
     for (const prop of contrib.proposedPropositions) {
       if (prop.evidenceIds.length === 0) {
