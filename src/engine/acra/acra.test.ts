@@ -364,6 +364,19 @@ describe('BAŞLİDER ACRA 1.0 — Otonom Bilişsel Çekirdek ve Doğrulama Testl
 
   it('16. Sözcük Doğrulama & Cümle İnşa Uzmanı aynı/eş anlam/kök/zıt kelimeleri ayırır ve uyumlu Türkçe cümle kurar', () => {
     const mem0 = createInitialAcraMemory();
+    mem0.semantic.facts.push({
+      id: 'test-akil-definition',
+      subject: 'akil',
+      relation: 'definition_fact',
+      object: 'Akıl, insanın düşünme, anlama ve doğru karar verme yetisidir.',
+      polarity: 1,
+      quantifier: 'tekil',
+      rawText: 'Akıl, insanın düşünme, anlama ve doğru karar verme yetisidir.',
+      source: 'semantik_bellek',
+      evidenceIds: ['topic:akil', 'test-fixture'],
+      confidence: 1,
+      auditStatus: 'onaylandi',
+    });
 
     const syn = compareWordsLexicalAndSemantic('sözcük', 'kelime', mem0);
     expect(syn.relationType).toBe('es_anlamli');
