@@ -49,7 +49,10 @@ export function applyExperienceLearning(params: {
   );
 
   // 2. Procedural layer reinforcement based on audit outcome + novel discovery
-  const verifiedProgress = novelConclusionsCount > 0 || promotedFacts + promotedRules > 0;
+  const verifiedNovelConclusionsCount = board.inferences.filter(
+    (inference) => inference.isNovelConclusion && inference.auditStatus === 'onaylandi',
+  ).length;
+  const verifiedProgress = verifiedNovelConclusionsCount > 0 || promotedFacts + promotedRules > 0;
   const positiveOutcome = audit.passed && verifiedProgress;
   const negativeOutcome = !audit.passed;
   // Neutral sessions neither reward nor punish a strategy: only verified progress changes weight.
@@ -79,7 +82,7 @@ export function applyExperienceLearning(params: {
     goal: perception.goal.slice(0, 140),
     intent: perception.intent,
     cyclesRun: plan.cyclesRun,
-    novelConclusionsCount,
+    novelConclusionsCount: verifiedNovelConclusionsCount,
     auditPassed: audit.passed,
     blockedFalseClaims: audit.blockedFromSemanticCount,
     overallConfidence,
