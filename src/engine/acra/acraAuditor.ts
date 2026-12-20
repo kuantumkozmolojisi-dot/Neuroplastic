@@ -128,7 +128,22 @@ export function auditReasoningSession(
   }
 
   // 2. Audit Başlider's own Inferences
+  const knownPremiseIds = new Set([
+    ...board.propositions.map((item) => item.id),
+    ...board.rules.map((item) => item.id),
+    ...semanticMemory.facts.map((item) => item.id),
+    ...semanticMemory.rules.map((item) => item.id),
+  ]);
   for (const inf of board.inferences) {
+    // A non-empty citation is not enough: every premise must resolve to a real board or memory item.
+    const unknownPremises = inf.premiseIds.filter((premiseId) => !knownPremiseIds.has(premiseId));
+    if (unknownPremises.length > 0) {
+      inf.auditStatus = 'reddedildi';
+      inf.auditNote = `Bilinmeyen dayanak kimliği: ${unknownPremises.join(', ')}.`;
+      rejectedIds.push(inf.id);
+      findings.push({targetId: inf.id, status: 'reddedildi', reason: inf.auditNote});
+      continue;
+    }
     // Reject missing premise or circular proof
     if (inf.premiseIds.length === 0 || inf.evidenceTrail.length === 0) {
       inf.auditStatus = 'reddedildi';
