@@ -39,9 +39,7 @@ interface TasksDashboardProps {
   isDark: boolean;
   backendHealth: BackendHealthStatus;
   runningTaskId: string | null;
-  autoRunEnabled: boolean;
   requestedMode?: 'overview' | 'chat';
-  onToggleAutoRun: () => void;
   onCreateTask: (topic: string, adapters: WebAdapterId[]) => void;
   onPlanAutonomous10: () => void;
   onRunTaskStep: (taskId: string) => void;
@@ -110,7 +108,6 @@ export function TasksDashboard(props: TasksDashboardProps) {
     isDark,
     backendHealth,
     runningTaskId,
-    autoRunEnabled,
     requestedMode = 'overview',
   } = props;
 
@@ -350,33 +347,18 @@ export function TasksDashboard(props: TasksDashboardProps) {
             </div>
           </section>
 
-          {/* Honest Runtime & Model Adapter Strip */}
-          <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#10151E] px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs">
-            <div className="flex flex-wrap items-center gap-3 min-w-0">
-              <span className="inline-flex items-center gap-1.5 font-medium text-slate-800 dark:text-slate-200">
-                <Server
-                  className={`w-3.5 h-3.5 ${
-                    backendHealth.connected ? 'text-emerald-500' : 'text-amber-500'
-                  }`}
-                />
-                {backendHealth.connected && backendHealth.backgroundWorkerActive
-                  ? 'Backend erişilebilir; tarayıcı görev kuyruğu henüz senkronize değil'
-                  : 'Tarayıcı Modu (Statik barındırmada görevler yalnızca sekme açıkken yürütülür)'}
-              </span>
-              <span className="text-slate-300 dark:text-slate-700">|</span>
-              <span className="text-slate-600 dark:text-slate-400 truncate">
-                Model: <strong className="text-slate-800 dark:text-slate-200 font-medium">{backendHealth.modelLabel}</strong>
-              </span>
-            </div>
-            <label className="inline-flex items-center gap-2 cursor-pointer shrink-0 select-none text-slate-700 dark:text-slate-300">
-              <input
-                type="checkbox"
-                checked={autoRunEnabled}
-                onChange={props.onToggleAutoRun}
-                className="accent-[#E8A849]"
-              />
-              <span>Sekme açıkken sıradaki görevi otomatik yürüt</span>
-            </label>
+          {/* Honest Runtime & Model Adapter Status */}
+          <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#10151E] px-4 py-3 flex flex-wrap items-center gap-3 text-xs">
+            <span className="inline-flex items-center gap-1.5 font-medium text-slate-800 dark:text-slate-200">
+              <Server className={`w-3.5 h-3.5 ${backendHealth.connected && backendHealth.backgroundWorkerActive ? 'text-emerald-500' : 'text-amber-500'}`} />
+              {backendHealth.connected && backendHealth.backgroundWorkerActive
+                ? 'Supabase arka plan işçisi aktif · sekme kapansa da görev kuyruğu çalışır'
+                : 'Supabase arka plan işçisi henüz doğrulanamadı · görev çalışması garanti edilmez'}
+            </span>
+            <span className="text-slate-300 dark:text-slate-700">|</span>
+            <span className="text-slate-600 dark:text-slate-400">
+              Araştırma: <strong className="text-slate-800 dark:text-slate-200 font-medium">{backendHealth.modelLabel}</strong>
+            </span>
           </section>
 
           {/* Goal Creator & Quick Orchestrator Controls */}
@@ -410,7 +392,7 @@ export function TasksDashboard(props: TasksDashboardProps) {
                   ) : (
                     <Play className="w-3.5 h-3.5" />
                   )}
-                  <span>Sıradaki Görevi Şimdi Yürüt</span>
+                  <span>Sıradaki Görevi Kuyruğa Al</span>
                 </button>
               </div>
             </div>
@@ -580,7 +562,7 @@ export function TasksDashboard(props: TasksDashboardProps) {
                                   ) : (
                                     <Play className="w-3.5 h-3.5" />
                                   )}
-                                  <span>{task.completedSubtopics.length > 0 ? 'Devam Et' : 'Başlat'}</span>
+                                  <span>{task.completedSubtopics.length > 0 ? 'Kuyruğa Yeniden Al' : 'Sunucu Kuyruğuna Al'}</span>
                                 </button>
                               )
                             )}
