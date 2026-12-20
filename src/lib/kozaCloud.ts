@@ -1,6 +1,15 @@
 import type {KozaMemoryState, ResearchTask} from '../engine/types';
 import {supabase} from './supabase';
 
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return '[' + value.map(canonicalJson).join(',') + ']';
+  if (value && typeof value === 'object') {
+    const record = value as Record<string, unknown>;
+    return '{' + Object.keys(record).sort().map(key => JSON.stringify(key) + ':' + canonicalJson(record[key])).join(',') + '}';
+  }
+  return JSON.stringify(value);
+}
+
 async function sha256(value: string): Promise<string> {
   const bytes = new TextEncoder().encode(value);
   const digest = await crypto.subtle.digest('SHA-256', bytes);
@@ -9,8 +18,8 @@ async function sha256(value: string): Promise<string> {
 
 function counts(state: KozaMemoryState) {
   return {
-    concepts: state.concepts?.length ?? 0,
-    edges: state.edges?.length ?? 0,
+    concepts: Array.isArray(state.concepts) ? state.concepts.length : Object.keys(state.concepts ?? {}).length,
+    edges: Array.isArray(state.edges) ? state.edges.length : Object.keys(state.edges ?? {}).length,
     personalMemory: state.personalMemory?.length ?? 0,
     researchTasks: state.researchTasks?.length ?? 0,
     sources: (state.researchTasks ?? []).reduce((n,t)=>n+(t.sources?.length ?? 0),0),
@@ -28,15 +37,19 @@ export async function loadOrMigrateCloudState(localState: KozaMemoryState, creat
 
   // Keep the existing IndexedDB snapshot untouched and create an additional named backup before first upload.
   await createBackup();
-  const serialized = JSON.stringify(localState);
+  const serialized = canonicalJson(localState);
   const checksum = await sha256(serialized);
   const {error:saveError} = await supabase.from('koza_user_state').insert({
     user_id:user.id, state:localState, schema_version:1, revision:1, checksum,
   });
   if (saveError) throw saveError;
+  const {data:verified,error:verifyError} = await supabase.from('koza_user_state').select('state').eq('user_id',user.id).single();
+  if (verifyError) throw verifyError;
+  const verifiedChecksum = await sha256(canonicalJson(verified.state));
+  if (verifiedChecksum !== checksum) throw new Error('Supabase hafıza aktarım doğrulaması başarısız; yerel IndexedDB yedeği korundu.');
   const {error:logError} = await supabase.from('koza_memory_migrations').insert({
     user_id:user.id, source:'IndexedDB', schema_version:1, record_counts:counts(localState),
-    checksum, backup_checksum:checksum, status:'verified',
+    checksum:verifiedChecksum, backup_checksum:checksum, status:'verified',
   });
   if (logError) throw logError;
   return {state:localState, migrated:true};
@@ -45,7 +58,7 @@ export async function loadOrMigrateCloudState(localState: KozaMemoryState, creat
 export async function saveCloudState(state: KozaMemoryState) {
   const {data:{user}} = await supabase.auth.getUser();
   if (!user) throw new Error('Oturum süresi doldu.');
-  const serialized = JSON.stringify(state);
+  const serialized = canonicalJson(state);
   const checksum = await sha256(serialized);
   const {data:current,error:readError} = await supabase.from('koza_user_state').select('revision').eq('user_id',user.id).maybeSingle();
   if (readError) throw readError;
