@@ -73,6 +73,19 @@ export function applyExperienceLearning(params: {
       ? `"${strategyId}" stratejisi ${novelConclusionsCount} yeni çıkarım üretti; semantik bellek ${promotedFacts} olgu / ${promotedRules} kural kazandı.`
       : `"${strategyId}" oturumunda yeni doğrulanmış bilgi oluşmadı; strateji ağırlığı nötr bırakıldı.`;
 
+  const nextEpisodic = appendEpisodeToMemory(prevMemory, {
+    id: `ep-${now.toString(36)}`,
+    timestamp: now,
+    goal: perception.goal.slice(0, 140),
+    intent: perception.intent,
+    cyclesRun: plan.cyclesRun,
+    novelConclusionsCount,
+    auditPassed: audit.passed,
+    blockedFalseClaims: audit.blockedFromSemanticCount,
+    overallConfidence,
+    lessonLearned,
+  });
+
   // 4. Working layer bounded snapshot (7±2 capacity = max 9 entities)
   const nextWorking = {
     lastSessionId: board.sessionId,
