@@ -113,7 +113,7 @@ export function extractDeepClaims(
 ): ExtractedClaim[] {
   const claims: ExtractedClaim[] = [];
   for (const src of sources) {
-    const depth = src.depth || (src.excerpt.length >= 260 ? 'genis_metin' : 'baslik_ozet');
+    const depth = src.fullTextAccess === 'tam_metin' ? 'genis_metin' : 'baslik_ozet';
     const sentences = src.excerpt
       .split(/(?<=[.!?])\s+/)
       .map((s) => s.trim())
@@ -394,13 +394,13 @@ export async function orchestrateTaskStep(
   setStep(3, 'tamamlandi', `${uniqueNew.length} yeni, toplam ${combinedSources.length} benzersiz kaynak`, s3Ms);
 
   // Step 4: Öğrenme Ajanı measures source comprehension depth honestly
-  const deepCount = combinedSources.filter((s) => (s.depth || (s.excerpt.length >= 260 ? 'genis_metin' : 'baslik_ozet')) === 'genis_metin').length;
+  const deepCount = combinedSources.filter((s) => s.fullTextAccess === 'tam_metin').length;
   const compDepth: ResearchTask['comprehensionDepth'] =
     deepCount >= 2 ? 'derin_metin' : combinedSources.length > 0 ? 'yuzeysel' : 'yok';
   setStep(
     4,
     'tamamlandi',
-    `${deepCount}/${combinedSources.length} geniş metin incelendi (${compDepth === 'derin_metin' ? 'derin analiz' : 'özet düzeyinde'})`,
+    `${deepCount}/${combinedSources.length} tam metin incelendi (${compDepth === 'derin_metin' ? 'derin analiz' : 'özet düzeyinde'})`,
     6,
   );
 
@@ -651,7 +651,7 @@ export async function orchestrateTaskStep(
 
   // Adaptive re-planning: if contradictions found, lower verification claim honesty & suggest follow-up
   const summaryLines = [
-    `"${task.topic}" (${DOMAIN_LABELS[task.domain || 'biyoloji']}) için ${combinedSources.length} benzersiz kaynak incelendi (${deepCount} geniş metin, ort. güvenilirlik ${avgCred}/100).`,
+    `"${task.topic}" (${DOMAIN_LABELS[task.domain || 'biyoloji']}) için ${combinedSources.length} benzersiz kaynak incelendi (${deepCount} tam metin, ort. güvenilirlik ${avgCred}/100).`,
     newClaims.length > 0 ? `${newClaims.length} iddia/örnek çıkarıldı; bilgiler henüz hipotez ve sınama kaydı olarak tutuluyor.` : '',
     contradictions.length > 0 ? `${contradictions.length} çelişki/eskilik uyarısı doğrulama ajanı tarafından işaretlendi.` : '',
   ].filter(Boolean);
