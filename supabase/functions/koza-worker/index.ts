@@ -350,7 +350,7 @@ Deno.serve(async (request: Request) => {
       ];
       const finish = await rpc("koza_worker_finish_task", {
         p_token:token, p_task_id:task.id, p_task_state:taskState,
-        p_sources:sources.map((source) => ({
+        p_sources:await Promise.all(sources.map(async (source) => ({
           url:source.url, title:source.title, adapter:source.adapter, depth:source.depth,
           fullTextAccess:source.fullTextAccess, excerpt:source.excerpt,
           contentHash:await digest(source.url + "\n" + source.excerpt),
@@ -358,7 +358,7 @@ Deno.serve(async (request: Request) => {
             publishedYear:source.publishedYear ?? null, citationCount:source.citationCount ?? null,
             credibilityScore:source.credibilityScore, credibilityNote:source.credibilityNote,
             outdated:source.outdated, retrievalMode:"metadata-and-abstract-only"},
-        })),
+        }))),
         p_claims:claims, p_agent_runs:runRows,
       }, supabaseUrl, anonKey);
       return Response.json({ok:true, processed:1, taskId:task.id, sourceCount:sources.length, finish, summaryPreview:summary.slice(0,300)}, {headers:corsHeaders});
