@@ -34,6 +34,11 @@ import {
   evaluateVocabularyQuiz,
 } from './languageEngine';
 import {retrieveCitedContext} from './modelAdapter';
+import {
+  evaluateSafeArithmetic,
+  runPresidentForemanWorkers,
+  spawnCustomMicroAgent,
+} from './microBrainHierarchy';
 
 export interface SelfTestResult {
   id: string;
@@ -538,6 +543,73 @@ export function runEngineSelfTests(): SelfTestResult[] {
     });
   } catch (err) {
     results.push({id: 't-depth-honesty', name: 'Derinlik ayrımı', passed: false, detail: String(err)});
+  }
+
+  // Test 24: Safe zero-eval arithmetic parser handles complex expressions & rejects code injection
+  try {
+    const valid = evaluateSafeArithmetic('(128 * 4) + (96 / 3) - 18');
+    const rejected = evaluateSafeArithmetic('process.exit()');
+    const passed = valid === 526 && rejected === null;
+    results.push({
+      id: 't-micro-arithmetic',
+      name: 'Güvenli sıfır-eval aritmetik çözümleyici',
+      passed,
+      detail: passed
+        ? 'İfade 526 olarak hesaplandı; geçersiz/kod enjeksiyonlu girdi reddedildi.'
+        : `Beklenmeyen sonuç: valid=${valid}, rejected=${String(rejected)}`,
+    });
+  } catch (err) {
+    results.push({id: 't-micro-arithmetic', name: 'Güvenli aritmetik', passed: false, detail: String(err)});
+  }
+
+  // Test 25: 3-tier API-free hierarchy (Başkan -> Usta Başı -> Küçük Zeka İşçileri)
+  try {
+    const base = createInitialState();
+    const res = runPresidentForemanWorkers(
+      base,
+      'Nöroplastisite tekrarla bağlantıları güçlendirir.',
+    );
+    const passed =
+      res.report.zeroApiVerified === true &&
+      res.report.president.approvedByPresident === true &&
+      res.report.foreman.dispatchedWorkers >= 2 &&
+      (res.state.agentRunHistory?.length || 0) > (base.agentRunHistory?.length || 0);
+    results.push({
+      id: 't-hierarchy-chain',
+      name: 'Başkan -> Usta Başı -> İşçi sıfır API hiyerarşisi',
+      passed,
+      detail: passed
+        ? `${res.report.foreman.dispatchedWorkers} işçi çalıştı, Başkan onayladı ve zihin güncellendi.`
+        : '3 katmanlı hiyerarşi yürütmesi eksik kaldı.',
+    });
+  } catch (err) {
+    results.push({id: 't-hierarchy-chain', name: 'Hiyerarşi yürütmesi', passed: false, detail: String(err)});
+  }
+
+  // Test 26: Custom single-purpose Micro-Brain worker spawning & priority routing by Usta Başı
+  try {
+    const base = createInitialState();
+    const custom = spawnCustomMicroAgent({
+      name: 'Hızlı Maliyet İşçisi',
+      specialty: 'Hesap ve Doğrulama',
+      mission: 'Verilen işlemdeki aritmetik tutarı sıfır API ile çözer.',
+      skills: ['hesap', 'dogrulama'],
+    });
+    const res = runPresidentForemanWorkers(base, '25 * 4 + 10', [custom]);
+    const customOrder = res.report.foreman.workOrders.find((w) => w.workerId === custom.id);
+    const calcMatch = customOrder?.artifacts.calculations?.some((c) => c.value === 110);
+    const updated = res.updatedCustomAgents.find((a) => a.id === custom.id);
+    const passed = Boolean(customOrder && calcMatch && updated && updated.completedJobs === 1);
+    results.push({
+      id: 't-custom-micro-agent',
+      name: 'Özel Küçük Zeka İşçisi üretimi ve Usta Başı ataması',
+      passed,
+      detail: passed
+        ? 'Özel işçi Usta Başı tarafından seçildi, 110 sonucunu üretti ve görev sayacı 1 oldu.'
+        : 'Özel işçi yönlendirmesi veya hesap çıktısı doğrulanamadı.',
+    });
+  } catch (err) {
+    results.push({id: 't-custom-micro-agent', name: 'Özel küçük zeka işçisi', passed: false, detail: String(err)});
   }
 
   return results;

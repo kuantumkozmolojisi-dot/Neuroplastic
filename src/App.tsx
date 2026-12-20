@@ -102,6 +102,13 @@ import {ResultsCenter, ResultsCenterTab} from './components/ResultsCenter';
 import {MindHub} from './components/MindHub';
 import {PWAInstallButton} from './components/PWAInstallButton';
 import {OfflineIndicator} from './components/OfflineIndicator';
+import {
+  HierarchyExecutionReport,
+  MicroBrainAgent,
+  MicroSkillId,
+  runPresidentForemanWorkers,
+  spawnCustomMicroAgent,
+} from './engine/microBrainHierarchy';
 
 const DEFAULT_AUTOMATION_RULES: AutomationRule[] = [
   {
@@ -163,7 +170,7 @@ export default function App() {
   const [state, setState] = useState<KozaMemoryState>(() => loadState());
   const [snapshots, setSnapshots] = useState<MemorySnapshotMeta[]>([]);
   const [activeTab, setActiveTab] = useState<TabId>('tasks');
-  const [tasksMode, setTasksMode] = useState<'overview' | 'chat'>('overview');
+  const [tasksMode, setTasksMode] = useState<'overview' | 'hierarchy' | 'chat'>('overview');
   const [resultsSubTab, setResultsSubTab] = useState<ResultsCenterTab>('reports');
   const [runningTaskId, setRunningTaskId] = useState<string | null>(null);
   const [runningRuleId, setRunningRuleId] = useState<string | null>(null);
@@ -183,6 +190,19 @@ export default function App() {
     }
     return DEFAULT_AUTOMATION_RULES;
   });
+  const [customMicroAgents, setCustomMicroAgents] = useState<MicroBrainAgent[]>(() => {
+    try {
+      const raw = localStorage.getItem('koza_custom_micro_agents');
+      if (raw) {
+        const parsed = JSON.parse(raw) as MicroBrainAgent[];
+        if (Array.isArray(parsed)) return parsed;
+      }
+    } catch {
+      // ignore
+    }
+    return [];
+  });
+  const [hierarchyReports, setHierarchyReports] = useState<HierarchyExecutionReport[]>([]);
   const [backendHealth, setBackendHealth] = useState<BackendHealthStatus>({
     connected: false,
     backgroundWorkerActive: false,
@@ -261,6 +281,15 @@ export default function App() {
       // ignore
     }
   }, [automationRules]);
+
+  // Persist custom API-free micro-brain agents locally
+  useEffect(() => {
+    try {
+      localStorage.setItem('koza_custom_micro_agents', JSON.stringify(customMicroAgents));
+    } catch {
+      // ignore
+    }
+  }, [customMicroAgents]);
 
   // Theme sync
   useEffect(() => {
@@ -789,6 +818,39 @@ export default function App() {
     }
   }, [authUser]);
 
+  const handleRunHierarchy = useCallback(
+    (input: string, selectedWorkerIds?: string[]) => {
+      const res = runPresidentForemanWorkers(
+        stateRef.current,
+        input,
+        customMicroAgents,
+        selectedWorkerIds,
+      );
+      stateRef.current = res.state;
+      setState(res.state);
+      setCustomMicroAgents(res.updatedCustomAgents);
+      setHierarchyReports((prev) => [res.report, ...prev].slice(0, 20));
+    },
+    [customMicroAgents],
+  );
+
+  const handleSpawnMicroAgent = useCallback(
+    (params: {
+      name: string;
+      specialty: string;
+      mission: string;
+      skills: MicroSkillId[];
+    }) => {
+      const agent = spawnCustomMicroAgent(params);
+      setCustomMicroAgents((prev) => [agent, ...prev]);
+    },
+    [],
+  );
+
+  const handleDeleteMicroAgent = useCallback((agentId: string) => {
+    setCustomMicroAgents((prev) => prev.filter((a) => a.id !== agentId));
+  }, []);
+
   const handleRunNextRunnable = useCallback(() => {
     if (runningTaskId) return;
     const nextTask = getNextRunnableTask(stateRef.current);
@@ -1154,6 +1216,11 @@ export default function App() {
             onToggleAutomationRule={handleToggleAutomationRule}
             onRunAutomationRule={handleRunAutomationRule}
             onDeleteAutomationRule={handleDeleteAutomationRule}
+            customMicroAgents={customMicroAgents}
+            hierarchyReports={hierarchyReports}
+            onRunHierarchy={handleRunHierarchy}
+            onSpawnMicroAgent={handleSpawnMicroAgent}
+            onDeleteMicroAgent={handleDeleteMicroAgent}
             onOpenResults={() => {
               setResultsSubTab('reports');
               setActiveTab('results');

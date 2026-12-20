@@ -7,6 +7,7 @@ import {
   ChevronUp,
   Clock,
   Cpu,
+  Crown,
   Loader2,
   MessageSquare,
   Pause,
@@ -33,7 +34,9 @@ import {
 import {BackendHealthStatus} from '../engine/modelAdapter';
 import {canPerformWebQuery} from '../engine/securityManager';
 import type {AutomationRule} from '../services/repository';
+import type {HierarchyExecutionReport, MicroBrainAgent, MicroSkillId} from '../engine/microBrainHierarchy';
 import {AutomationPanel} from './AutomationPanel';
+import {MicroBrainCommandConsole} from './MicroBrainCommandConsole';
 import {ChatView} from './ChatView';
 
 interface TasksDashboardProps {
@@ -43,7 +46,7 @@ interface TasksDashboardProps {
   backendHealth: BackendHealthStatus;
   runningTaskId: string | null;
   autoRunEnabled: boolean;
-  requestedMode?: 'overview' | 'chat';
+  requestedMode?: 'overview' | 'hierarchy' | 'chat';
   onToggleAutoRun: () => void;
   onCreateTask: (topic: string, adapters: WebAdapterId[]) => void;
   onPlanAutonomous10: () => void;
@@ -62,6 +65,16 @@ interface TasksDashboardProps {
   onToggleAutomationRule: (ruleId: string) => void;
   onRunAutomationRule: (rule: AutomationRule) => void;
   onDeleteAutomationRule: (ruleId: string) => void;
+  customMicroAgents: MicroBrainAgent[];
+  hierarchyReports: HierarchyExecutionReport[];
+  onRunHierarchy: (input: string, selectedWorkerIds?: string[]) => void;
+  onSpawnMicroAgent: (params: {
+    name: string;
+    specialty: string;
+    mission: string;
+    skills: MicroSkillId[];
+  }) => void;
+  onDeleteMicroAgent: (agentId: string) => void;
   onOpenResults: () => void;
   onOpenMind: () => void;
   // ChatView props
@@ -125,7 +138,7 @@ export function TasksDashboard(props: TasksDashboardProps) {
     requestedMode = 'overview',
   } = props;
 
-  const [mode, setMode] = useState<'overview' | 'chat'>(requestedMode);
+  const [mode, setMode] = useState<'overview' | 'hierarchy' | 'chat'>(requestedMode);
   useEffect(() => {
     setMode(requestedMode);
   }, [requestedMode]);
@@ -219,6 +232,21 @@ export function TasksDashboard(props: TasksDashboardProps) {
           </button>
           <button
             type="button"
+            onClick={() => setMode('hierarchy')}
+            className={`relative pb-1 inline-flex items-center gap-1.5 font-medium cursor-pointer transition-colors ${
+              mode === 'hierarchy'
+                ? 'text-slate-900 dark:text-white'
+                : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            <Crown className="w-3.5 h-3.5 text-[#E8A849]" />
+            <span>Başkan & Usta Başı (Sıfır API)</span>
+            {mode === 'hierarchy' && (
+              <span className="absolute left-0 right-0 -bottom-[13px] h-[2px] bg-[#E8A849]" />
+            )}
+          </button>
+          <button
+            type="button"
             onClick={() => setMode('chat')}
             className={`relative pb-1 inline-flex items-center gap-1.5 font-medium cursor-pointer transition-colors ${
               mode === 'chat'
@@ -249,7 +277,15 @@ export function TasksDashboard(props: TasksDashboardProps) {
         </div>
       </div>
 
-      {mode === 'chat' ? (
+      {mode === 'hierarchy' ? (
+        <MicroBrainCommandConsole
+          customAgents={props.customMicroAgents}
+          reports={props.hierarchyReports}
+          onRunHierarchy={props.onRunHierarchy}
+          onSpawnMicroAgent={props.onSpawnMicroAgent}
+          onDeleteMicroAgent={props.onDeleteMicroAgent}
+        />
+      ) : mode === 'chat' ? (
         <ChatView
           state={state}
           evolution={evolution}
