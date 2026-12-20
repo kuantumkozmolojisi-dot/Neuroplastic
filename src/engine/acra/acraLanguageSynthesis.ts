@@ -9,7 +9,7 @@ import {
   RapidWordDispatchEntry,
   RapidWordDispatchMap,
 } from './types';
-import {normalizeEntityKey} from './acraPerception';
+import {normalizeEntityKey, textMentionsConcept} from './acraPerception';
 
 export interface WordComparisonResult {
   wordA: string;
@@ -26,6 +26,26 @@ export interface WordComparisonResult {
   isEquivalentMeaning: boolean;
   confidence: number;
   explanation: string;
+}
+
+function isVerifiedFactAboutTopic(fact: AcraProposition, topic: string): boolean {
+  const conceptKey = normalizeEntityKey(topic);
+  if (fact.auditStatus !== 'onaylandi' || fact.evidenceIds.length === 0) return false;
+  const metadataMatchesTopic =
+    normalizeEntityKey(fact.subject) === conceptKey ||
+    fact.evidenceIds.includes(`topic:${conceptKey}`);
+  return metadataMatchesTopic && textMentionsConcept(fact.rawText, topic);
+}
+
+function isVerifiedRuleAboutTopic(rule: AcraRule, topic: string): boolean {
+  const conceptKey = normalizeEntityKey(topic);
+  return (
+    rule.auditStatus === 'onaylandi' &&
+    rule.supportCount > 0 &&
+    (textMentionsConcept(rule.rawText, topic) ||
+      normalizeEntityKey(rule.antecedent.object) === conceptKey ||
+      normalizeEntityKey(rule.consequent.object) === conceptKey)
+  );
 }
 
 export interface ConstructedSentence {
@@ -179,9 +199,9 @@ export function compareWordsLexicalAndSemantic(
       rootA,
       rootB,
       relationType: 'ayni_kok',
-      isEquivalentMeaning: true,
-      confidence: 94,
-      explanation: `"${cleanA}" ve "${cleanB}" aynı kökten ("${rootA.length <= rootB.length ? rootA : rootB}") türemiş/çekimlenmiş sözcüklerdir.`,
+      isEquivalentMeaning: false,
+      confidence: 96,
+      explanation: `"${cleanA}" ve "${cleanB}" aynı kök/lemma ile bağlantılıdır; ancak kök ortaklığı tek başına eş anlamlı olduklarını kanıtlamaz.`,
     };
   }
 
@@ -471,6 +491,10 @@ const AGENT_ROUTE_FOR_BUCKET: Record<RapidWordBucket, string> = {
  * classifies each word into (Kavram / Özellik / Eylem / Mantık-Nicel), and routes it
  * directly to the right specialist agent.
  */
+const ROUTING_FILLER_WORDS = new Set([
+  'gerekir', 'gereklidir', 'gerekiyor', 'gereken', 'olarak', 'kadar', 'icin', 've', 'ile', 'bir',
+]);
+
 export function runRapidWordIndexAndDispatch(params: {
   input: string;
   topic?: string;
@@ -488,7 +512,7 @@ export function runRapidWordIndexAndDispatch(params: {
     const cleanDisp = rawTok.replace(/^[^\wçğıöşüÇĞİÖŞÜ]+|[^\wçğıöşüÇĞİÖŞÜ]+$/g, '');
     if (cleanDisp.length < 2) continue;
     const f = foldTurkish(cleanDisp);
-    if (TURKISH_STOPWORDS.has(f) && !LOGIC_QUANT_HINT_RE.test(f)) continue;
+    if ((TURKISH_STOPWORDS.has(f) || ROUTING_FILLER_WORDS.has(f)) && !LOGIC_QUANT_HINT_RE.test(f)) continue;
     if (/^(nedir|kimdir|nasil|neden|nicin|mi|mı|mu|mü|hakkindaki|bilgi|baslikli|calisma)$/i.test(f)) {
       continue;
     }
@@ -592,14 +616,8 @@ export function constructTurkishSentencesForConcept(
   const sentences: ConstructedSentence[] = [];
 
   const relevantFacts = [
-    ...candidateFacts,
-    ...memory.semantic.facts.filter(
-      (f) =>
-        f.auditStatus === 'onaylandi' &&
-        (f.subject === conceptKey ||
-          f.evidenceIds.includes(`topic:${conceptKey}`) ||
-          foldTurkish(f.rawText).includes(conceptKey)),
-    ),
+    ...candidateFacts.filter((fact) => isVerifiedFactAboutTopic(fact, concept)),
+    ...memory.semantic.facts.filter((fact) => isVerifiedFactAboutTopic(fact, concept)),
   ];
 
   // Filter strictly to clean, concept-mentioning facts whose quality verdict passes or cleanly repairs
@@ -607,7 +625,7 @@ export function constructTurkishSentencesForConcept(
   const seenClauses = new Set<string>();
   for (const f of relevantFacts) {
     const raw = f.rawText.replace(/\[\d+\]|\[kaynak belirtilmeli\]/gi, '').replace(/[.!?]+$/g, '').trim() + '.';
-    if (!foldTurkish(raw).includes(conceptKey)) continue;
+    if (!textMentionsConcept(raw, concept)) continue;
     if (/baslikli akademik calisma|citation needed/i.test(foldTurkish(raw))) continue;
     const verdict = evaluateTurkishSentenceQuality(raw, concept);
     const chosen = verdict.isValid ? raw : verdict.repairedSentence;
@@ -620,6 +638,9 @@ export function constructTurkishSentencesForConcept(
       verifiedClauses.push(chosen);
     }
   }
+
+  // No verified, on-topic source means no synthetic definition should be emitted.
+  if (verifiedClauses.length === 0) return [];
 
   const wordMap =
     rapidWords ||
@@ -728,7 +749,9 @@ export function synthesizeTopicAnswer(params: {
   const conceptKey = normalizeEntityKey(topic);
   const topicCap = topic.charAt(0).toLocaleUpperCase('tr-TR') + topic.slice(1);
 
-  const scoredFacts = facts
+  // Topic and evidence are hard gates; prose fluency/length can only rank eligible facts.
+  const verifiedTopicFacts = facts.filter((fact) => isVerifiedFactAboutTopic(fact, topic));
+  const scoredFacts = verifiedTopicFacts
     .map((f) => {
       const rawClean = f.rawText
         .replace(/\[\d+\]|\[kaynak belirtilmeli\]/gi, '')
@@ -788,23 +811,19 @@ export function synthesizeTopicAnswer(params: {
     }
   }
 
-  const exampleSentences = constructTurkishSentencesForConcept(topic, memory, facts, rapidWords);
+  const exampleSentences = constructTurkishSentencesForConcept(topic, memory, verifiedTopicFacts, rapidWords);
+  const verifiedExampleDefinition = exampleSentences.find(
+    (sentence) => sentence.patternName === 'Doğrulanmış Tanım Cümlesi',
+  )?.sentence;
   const leadDefinition =
     uniqueSentences[0] ||
-    exampleSentences[0]?.sentence ||
+    verifiedExampleDefinition ||
     `${topicCap} hakkında doğrulanmış tam cümle tanımı elde edilemedi.`;
 
   const keyPoints = uniqueSentences.slice(1, 4);
-  if (
-    rules.length > 0 &&
-    keyPoints.length < 3 &&
-    foldTurkish(rules[0].rawText).includes(conceptKey)
-  ) {
-    keyPoints.push(rules[0].rawText);
-  }
-  // If only 1 factual sentence was retrieved, supplement with Sözüm's coherent synthesis sentence
-  if (keyPoints.length === 0 && exampleSentences[1] && exampleSentences[1].sentence !== leadDefinition) {
-    keyPoints.push(exampleSentences[1].sentence);
+  const relevantRules = rules.filter((rule) => isVerifiedRuleAboutTopic(rule, topic));
+  if (relevantRules.length > 0 && keyPoints.length < 3) {
+    keyPoints.push(relevantRules[0].rawText);
   }
 
   const lines: string[] = [`${topicCap} — Doğrulanmış Yanıt:`, leadDefinition];

@@ -184,6 +184,17 @@ export function runAgentBenchmark(): AgentBenchmarkReport {
     return result(!run.audit.passed && blocked, 'Denetim=' + run.audit.passed + ', engellenen iddia=' + run.audit.blockedFromSemanticCount + ', çelişki=' + run.audit.contradictionsDetected.length);
   });
 
+  addCase('baslider-core', 'BL-04', 'Koşul öncülünden modus ponens çıkarımı', () => {
+    const run = runBasliderAcra(
+      'Eğer sıcaklık artarsa buharlaşma artar. Sıcaklık artıyor.',
+      createInitialAcraMemory(),
+    );
+    const derived = run.novelConclusions.some((item) =>
+      item.conclusionProposition.object.toLowerCase().includes('buharlasma'),
+    );
+    return result(derived, 'Modus ponens sonucu üretildi=' + derived + ', yeni çıkarım=' + run.novelConclusions.length);
+  });
+
   // Taramacı — kavram çıkarımı ve doğru uzman yönlendirme.
   addCase('acra-uzman-taramaci', 'TR-01', 'Kavramı doğru uzman birime yönlendirme', () => {
     const map = runRapidWordIndexAndDispatch({
@@ -208,6 +219,17 @@ export function runAgentBenchmark(): AgentBenchmarkReport {
       map.totalTokensScanned >= 7 && map.uniqueWordsListed < map.totalTokensScanned && Boolean(repeated && repeated.frequency >= 3),
       'Ham token=' + map.totalTokensScanned + ', benzersiz=' + map.uniqueWordsListed + ', kuş frekansı=' + (repeated?.frequency ?? 0),
     );
+  });
+
+  addCase('acra-uzman-taramaci', 'TR-03', 'Durdurma sözcüklerini uzman rotasına sokmama', () => {
+    const map = runRapidWordIndexAndDispatch({
+      input: 'Python ve veri yapıları için algoritma analizi gerekir.',
+      topic: 'Python',
+    });
+    const routedWords = map.dispatchRoutes.map((item) => item.word.toLocaleLowerCase('tr-TR'));
+    const leakedStopwords = routedWords.filter((word) => ['ve', 'icin', 'için', 'gerekir'].includes(word));
+    return result(leakedStopwords.length === 0,
+      'Rota sayısı=' + routedWords.length + ', yanlış yönlendirilen bağlaç/durdurma sözcüğü=' + leakedStopwords.join('|'));
   });
 
   // Pusula — biçimsel mantık ve gizli öncül.
@@ -245,6 +267,19 @@ export function runAgentBenchmark(): AgentBenchmarkReport {
     return result(detected, 'Gizli öncül uyarısı üretildi=' + detected);
   });
 
+  addCase('acra-uzman-mantik', 'PU-03', 'İlişkisiz pozitif önermeleri yanlış çelişki saymama', () => {
+    const a = proposition('bakir', 'iletken', 1);
+    const b = proposition('altin', 'iletken', 1);
+    const run = runSpecialist('acra-uzman-mantik', 'İki bağımsız önermeyi karşılaştır.', createInitialAcraMemory(), (perception, board) => {
+      perception.propositions = [a, b];
+      board.propositions = [a, b];
+    });
+    const matrix = run.contribution.findings.find((item) => item.includes('Tutarlılık Matrisi')) || '';
+    const match = matrix.match(/(\d+) doğrudan karşıt/);
+    const pairs = match ? Number(match[1]) : -1;
+    return result(pairs === 0, 'Yanlış pozitif çelişki çifti=' + pairs);
+  });
+
   // Kıraç — yüksek mantık, koşul eşdeğerliği ve zincir boşluğu.
   addCase('acra-uzman-yuksek-mantik', 'KR-01', 'Tek yönlü koşulun tersini yanlışlamama', () => {
     const rule = conditionalRule('bench-kosul-1', 'sicaklik artar', 'buharlasma artar');
@@ -264,6 +299,17 @@ export function runAgentBenchmark(): AgentBenchmarkReport {
     });
     const gap = run.contribution.findings.some((item) => item.includes('Eksik Köprü'));
     return result(gap, 'Eksik köprü teşhisi=' + gap);
+  });
+
+  addCase('acra-uzman-yuksek-mantik', 'KR-03', 'Geçerli koşul zincirinde eksik köprü uyarısı vermeme', () => {
+    const first = conditionalRule('bench-chain-a', 'sicaklik artar', 'buharlasma artar');
+    const second = conditionalRule('bench-chain-b', 'buharlasma artar', 'bulut olusur');
+    const run = runSpecialist('acra-uzman-yuksek-mantik', 'Koşul zincirini denetle.', createInitialAcraMemory(), (perception, board) => {
+      perception.rules = [first, second];
+      board.rules = [first, second];
+    });
+    const gap = run.contribution.findings.some((item) => item.includes('Eksik Köprü'));
+    return result(!gap, 'Geçerli A→B→C zincirinde yanlış boşluk uyarısı=' + gap);
   });
 
   // Özlem — semantik bağlam ve onaylı bellek çağırma.
@@ -292,6 +338,14 @@ export function runAgentBenchmark(): AgentBenchmarkReport {
     return result(recalled, 'Doğru konu etiketi verildiğinde bellek çağrısı=' + recalled);
   });
 
+  addCase('acra-uzman-anlam', 'OZ-04', 'Benzer yazımlı farklı kavramın belleğe sızmaması', () => {
+    const memory = createInitialAcraMemory();
+    memory.semantic.facts.push(verifiedFact('elmas', 'Elmas karbonun kristal biçimidir.'));
+    const run = runSpecialist('acra-uzman-anlam', 'Elma nedir?', memory);
+    const leaked = run.contribution.findings.some((item) => item.includes('Semantik Bellekten 1 ilgili'));
+    return result(!leaked, 'Elmas bilgisi Elma sorusuna taşındı=' + leaked + ', odak=' + run.perception.entities.join('|'));
+  });
+
   // Sözüm — sözcük ilişkisi ve Türkçe cümle kurma.
   addCase('acra-uzman-cumle', 'SO-01', 'Eş anlam ve zıt anlam ayrımı', () => {
     const synonym = compareWordsLexicalAndSemantic('büyük', 'iri');
@@ -309,6 +363,12 @@ export function runAgentBenchmark(): AgentBenchmarkReport {
     return result(sentences.length >= 2 && grounded, 'Üretilen cümle=' + sentences.length + ', kaynaklı cümle korundu=' + grounded);
   });
 
+  addCase('acra-uzman-cumle', 'SO-03', 'Ortak kökü eş anlamlılıkla karıştırmama', () => {
+    const comparison = compareWordsLexicalAndSemantic('güzel', 'güzellik');
+    const passed = comparison.relationType === 'ayni_kok' && !comparison.isEquivalentMeaning;
+    return result(passed, 'İlişki=' + comparison.relationType + ', eş anlamlı sayıldı=' + comparison.isEquivalentMeaning);
+  });
+
   // Sayman — yüzde ve denklem çözümü.
   addCase('acra-uzman-matematik', 'SA-01', 'Yüzde artışını hesaplama', () => {
     const run = runSpecialist('acra-uzman-matematik', '120 sayısının %25 artışı kaçtır?');
@@ -319,6 +379,12 @@ export function runAgentBenchmark(): AgentBenchmarkReport {
     const run = runSpecialist('acra-uzman-matematik', '2x + 3 = 11');
     const finding = run.contribution.findings.find((item) => item.includes('Lineer denklem çözümü')) || '';
     return result(finding.includes('x = 4'), finding || 'Denklem çözümü üretilmedi.');
+  });
+
+  addCase('acra-uzman-matematik', 'SA-03', 'Yüzde indirimini yeni değere uygulama', () => {
+    const run = runSpecialist('acra-uzman-matematik', '120 değerinin %25 indirim sonrası değeri kaçtır?');
+    const finding = run.contribution.findings.find((item) => item.includes('Yüzde hesabı')) || '';
+    return result(finding.includes('90'), finding || 'İndirim hesabı sonucu üretilmedi.');
   });
 
   // Kalkan — kök neden katmanlarını tespit etme.
@@ -339,6 +405,14 @@ export function runAgentBenchmark(): AgentBenchmarkReport {
     return result(first.includes('1. Öncelik') && first.includes('Bellek'), first || 'Önceliklendirme bulgusu yok.');
   });
 
+  addCase('acra-uzman-strateji', 'KA-03', 'Tek belirtiyi ilgisiz arıza katmanlarına yaymama', () => {
+    const run = runSpecialist('acra-uzman-strateji', 'RAM bellek sızıntısı nedeniyle uygulama yavaşladı.');
+    const findings = run.contribution.findings.join(' ');
+    const onlyMemoryLayer = findings.includes('Bellek Katmanı') &&
+      !findings.includes('Depolama Katmanı') && !findings.includes('Altyapı & Güç');
+    return result(onlyMemoryLayer, 'Yalnızca bellek katmanı tanımlandı=' + onlyMemoryLayer);
+  });
+
   // Harf — heceleme, biçimbilim ve yazım uyarısı.
   addCase('acra-uzman-dilbilgisi', 'HA-01', 'Türkçe heceleme', () => {
     const syllables = splitTurkishSyllables('kalem');
@@ -351,6 +425,11 @@ export function runAgentBenchmark(): AgentBenchmarkReport {
     const report = analyzeTurkishGrammarAZ('Herkez birşey yaptı');
     const warning = report.spellingNotes.some((item) => item.includes('her şey') && item.includes('bir şey'));
     return result(warning, 'Yazım uyarıları=' + report.spellingNotes.join(' | '));
+  });
+
+  addCase('acra-uzman-dilbilgisi', 'HA-03', 'Çok heceli Türkçe sözcüğün doğru bölünmesi', () => {
+    const syllables = splitTurkishSyllables('öğretmen');
+    return result(syllables.join('|') === 'öğ|ret|men', 'öğretmen → ' + syllables.join('-'));
   });
 
   // Piton — kod çözümleme, güvenlik taraması, karmaşıklık ve test iskeleti.
@@ -385,6 +464,20 @@ export function runAgentBenchmark(): AgentBenchmarkReport {
     return result(passed, 'Karmaşıklık=' + report.complexityEstimate + ', aşama=' + report.stages.length + ', test=' + report.generatedTests.split('\n')[0]);
   });
 
+  addCase('acra-uzman-python', 'PI-03', 'Pickle ve f-string SQL enjeksiyon risklerini bulma', () => {
+    const code = [
+      'import pickle',
+      'def load_user(data, cursor, user_id):',
+      '    query = f"SELECT * FROM users WHERE id={user_id}"',
+      '    cursor.execute(query)',
+      '    return pickle.loads(data)',
+    ].join('\n');
+    const report = runPythonCollaborativePipeline(code);
+    const alerts = report.securityAndBugAlerts.join(' ');
+    const passed = alerts.includes('pickle') && alerts.includes('SQL');
+    return result(passed, 'Pickle uyarısı=' + alerts.includes('pickle') + ', SQL uyarısı=' + alerts.includes('SQL') + ', bulgular=' + alerts);
+  });
+
   // Derinöz — kanıtlı bilgiden cevap sentezi ve konu dışı içeriği eleme.
   addCase('acra-uzman-sentez', 'DE-01', 'Konu dışı kaynak gürültüsünü eleme', () => {
     const memory = createInitialAcraMemory();
@@ -408,6 +501,32 @@ export function runAgentBenchmark(): AgentBenchmarkReport {
     const answer = synthesizeTopicAnswer({topic: 'Elma', facts, rules: [], memory});
     const passed = answer.relevantFactCount >= 2 && answer.formattedAnswer.includes('Öne Çıkan Doğrulanmış Bilgiler');
     return result(passed, 'İlgili olgu=' + answer.relevantFactCount + ', ek bilgi=' + answer.keyPoints.length);
+  });
+
+  addCase('acra-uzman-sentez', 'DE-03', 'Kanıtı onaylanmamış kaynağı yanıta almama', () => {
+    const memory = createInitialAcraMemory();
+    const unverified = verifiedFact('elma', 'Elma bir meyvedir.');
+    unverified.auditStatus = 'bekliyor';
+    const answer = synthesizeTopicAnswer({topic: 'Elma', facts: [unverified], rules: [], memory});
+    const passed = answer.relevantFactCount === 0 &&
+      !answer.formattedAnswer.includes('Elma bir meyvedir.');
+    return result(passed, 'Kullanılan olgu=' + answer.relevantFactCount + ', onaysız bilgi sızdı=' + answer.formattedAnswer.includes('Elma bir meyvedir.'));
+  });
+  addCase('acra-uzman-sentez', 'DE-04', 'Türkçe hâl eki taşıyan konu adını tanıma', () => {
+    const memory = createInitialAcraMemory();
+    const fact = verifiedFact('elma', 'Elmanın besin içeriği çeşitli vitaminler ve lif içerir.');
+    const answer = synthesizeTopicAnswer({topic: 'Elma', facts: [fact], rules: [], memory});
+    const passed = answer.relevantFactCount === 1 && answer.leadDefinition.includes('Elmanın');
+    return result(passed, 'Hâl ekli kavram eşleşti=' + passed + ', ilgili olgu=' + answer.relevantFactCount);
+  });
+
+  addCase('acra-uzman-sentez', 'DE-05', 'Konu etiketi yanlış verilmiş kaynağı sentezden çıkarma', () => {
+    const memory = createInitialAcraMemory();
+    const mislabelled = verifiedFact('elma', '2013 yılında Eskişehirde uluslararası spor yarışması düzenlendi.');
+    const answer = synthesizeTopicAnswer({topic: 'Elma', facts: [mislabelled], rules: [], memory});
+    const leaked = answer.formattedAnswer.toLocaleLowerCase('tr-TR').includes('spor');
+    return result(!leaked && answer.relevantFactCount === 0,
+      'Yanlış etiketli kaynak sızdı=' + leaked + ', ilgili olgu=' + answer.relevantFactCount);
   });
 
   // Mizan-G — konu sadakati, çelişki kontrolü ve çıkış güvenliği.
@@ -454,6 +573,50 @@ export function runAgentBenchmark(): AgentBenchmarkReport {
       'Denetim çelişki=' + baseline.audit.contradictionsDetected.length + ', Mizan-G iç tutarlılık kapısı geçti=' + (check?.passed ?? false));
   });
 
+  addCase('acra-ajan-kapici', 'MI-03', 'Kısmi kelime benzerliğini konu eşleşmesi saymama', () => {
+    const memory = createInitialAcraMemory();
+    const baseline = runBasliderAcra('Elma nedir?', memory);
+    const gate = runMandatoryAnswerGatekeeper({
+      input: 'Elma nedir?',
+      draftAnswer: 'Elmas, karbonun kristal biçimlerinden biridir.',
+      topicHint: 'Elma',
+      perception: perceiveInput('Elma nedir?'),
+      inferences: baseline.inferences,
+      hypotheses: baseline.hypotheses,
+      audit: baseline.audit,
+      memory,
+    });
+    const passed = !gate.gatedAnswer.includes('Elmas') &&
+      gate.gatekeeper.rejectedFragments.length >= 1;
+    return result(passed, 'Elmas satırı reddedildi=' + passed + ', reddedilen parça=' + gate.gatekeeper.rejectedFragments.length);
+  });
+  addCase('acra-ajan-kapici', 'MI-04', 'Türkçe hâl eki taşıyan konu adını doğru eşleştirme', () => {
+    const memory = createInitialAcraMemory();
+    const baseline = runBasliderAcra('Elma nedir?', memory);
+    const draft = 'Elmanın besin içeriği lif ve vitaminler açısından zengindir.';
+    const gate = runMandatoryAnswerGatekeeper({
+      input: 'Elma nedir?',
+      draftAnswer: draft,
+      topicHint: 'Elma',
+      perception: perceiveInput('Elma nedir?'),
+      inferences: baseline.inferences,
+      hypotheses: baseline.hypotheses,
+      audit: baseline.audit,
+      memory,
+    });
+    const passed = gate.gatedAnswer.includes('Elmanın') &&
+      gate.gatekeeper.rejectedFragments.length === 0;
+    return result(passed, 'Elmanın → Elma kavram eşleşmesi=' + passed + ', reddedilen parça=' + gate.gatekeeper.rejectedFragments.length);
+  });
+
+  addCase('acra-uzman-anlam', 'OZ-05', 'Yanlış etiketli kaynağı semantik belleğe almama', () => {
+    const memory = createInitialAcraMemory();
+    memory.semantic.facts.push(verifiedFact('elma', '2013 yılında Eskişehirde uluslararası spor yarışması düzenlendi.'));
+    const run = runSpecialist('acra-uzman-anlam', 'Elma nedir?', memory);
+    const leaked = run.contribution.findings.some((item) => item.includes('Semantik Bellekten 1 ilgili'));
+    return result(!leaked, 'Yanlış etiketli bilgi semantik bağ olarak çağrıldı=' + leaked);
+  });
+
   const meta = [
     {agentId: 'baslider-core', name: 'Başlider', version: 'Core 1.0', domain: 'Üst düzey planlama ve bilişsel yürütme'},
     ...Object.values(ACRA_AGENT_PROFILES).map((profile) => ({
@@ -484,7 +647,7 @@ export function runAgentBenchmark(): AgentBenchmarkReport {
   const failedCases = totalCases - passedCases;
   return {
     benchmark: 'Koza Agent Intelligence Benchmark',
-    benchmarkVersion: '1.0.0',
+    benchmarkVersion: '1.2.0',
     evaluatedAt: new Date().toISOString(),
     executionMode: 'Mevcut deterministik uzman motorlarının gerçek fonksiyon çağrıları; harici LLM çağrısı yapılmaz.',
     scoreDefinition: 'Ajan puanı, kendi uzmanlık alanındaki sabit beklenen çıktılı testlerde geçen vaka yüzdesidir. IQ veya genel zekâ ölçümü değildir.',

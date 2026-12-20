@@ -51,6 +51,22 @@ export function normalizePredicateKey(raw: string): string {
 /**
  * Normalizes negative Turkish verbal/nominal predicates to polarity=-1 + canonical positive predicate.
  */
+/**
+ * Exact concept matching for Turkish text. Unlike substring matching, "elma"
+ * does not match "elmas"; inflected forms such as "elmanın" are normalized
+ * through the existing Turkish stemmer before comparison.
+ */
+export function textMentionsConcept(rawText: string, concept: string): boolean {
+  const wanted = tokenizeRaw(concept).map((token) => stemTurkish(token)).filter((token) => token.length >= 2);
+  const actual = tokenizeRaw(rawText).map((token) => stemTurkish(token)).filter(Boolean);
+  if (wanted.length === 0 || actual.length === 0 || wanted.length > actual.length) return false;
+
+  for (let start = 0; start <= actual.length - wanted.length; start++) {
+    if (wanted.every((token, offset) => actual[start + offset] === token)) return true;
+  }
+  return false;
+}
+
 function parseNegatedPredicate(rawClause: string): {isNegated: boolean; positiveText: string} {
   const f = foldTurkish(cleanClause(rawClause));
   if (/\b(degildir|degil|yoktur|yok|olmaz|etmez|yapmaz|calismaz|acilmaz|acilmiyor|calismiyor|yagmiyor|kesilmedi)\b/i.test(f)) {
@@ -114,6 +130,18 @@ export function perceiveInput(rawInput: string): AcraPerceptionResult {
     /\?|nedir|nasil|neden|nicin|kim|hangi|sonuc|cikar|olabilir|ne olur|mi$|mu$|mi\?|mu\?/i.test(foldTurkish(s)),
   );
   const goal = questionSentence || sentences[sentences.length - 1] || input.slice(0, 120);
+
+  // Keep the subject of a definitional/exploratory question in working focus.
+  // The question itself is intentionally not converted into a factual proposition.
+  if (questionSentence) {
+    const focusMatch = cleanClause(questionSentence).match(
+      /^(.+?)\s+(?:nedir|ne demek(?:tir)?|kimdir|ne işe yarar|ne ise yarar|nasıl çalışır|nasil calisir|nasıl oluşur|nasil olusur|nasıl yapılır|nasil yapilir|neden|niçin|nicin|niye|hangi)\b/i,
+    );
+    if (focusMatch?.[1]) {
+      const focus = normalizeEntityKey(focusMatch[1]);
+      if (focus.length >= 2 && !TURKISH_STOPWORDS.has(focus)) entitiesSet.add(focus);
+    }
+  }
 
   for (const sentence of sentences) {
     const lowerF = foldTurkish(sentence);

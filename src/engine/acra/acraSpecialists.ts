@@ -10,7 +10,7 @@ import {
 import {AcraEventBus, addPropositionToBlackboard} from './acraBlackboard';
 import {ACRA_AGENT_PROFILES} from './acraAgentRegistry';
 import {scoreAcraAgentRouting} from './acraAgentRouter';
-import {normalizeEntityKey} from './acraPerception';
+import {normalizeEntityKey, textMentionsConcept} from './acraPerception';
 import {
   compareWordsLexicalAndSemantic,
   constructTurkishSentencesForConcept,
@@ -318,7 +318,10 @@ export function runAcraSpecialists(params: {
           (f) =>
             f.auditStatus === 'onaylandi' &&
             perception.entities.some(
-              (ent) => f.subject === ent || f.evidenceIds.includes(`topic:${ent}`),
+              (ent) =>
+                (normalizeEntityKey(f.subject) === normalizeEntityKey(ent) ||
+                  f.evidenceIds.includes(`topic:${normalizeEntityKey(ent)}`)) &&
+                textMentionsConcept(f.rawText, ent),
             ),
         )
         .slice(0, 3);

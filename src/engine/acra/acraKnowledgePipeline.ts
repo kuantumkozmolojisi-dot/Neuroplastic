@@ -2,7 +2,7 @@ import {detectCrossSourceContradictions} from '../researchAgent';
 import {foldTurkish, tokenizeRaw, TURKISH_STOPWORDS} from '../turkishNlp';
 import {WebSourceRecord} from '../types';
 import {filterRelevantSources, runMultiSourceWebSearch} from '../webSearchAdapters';
-import {perceiveInput, normalizeEntityKey} from './acraPerception';
+import {perceiveInput, normalizeEntityKey, textMentionsConcept} from './acraPerception';
 import {runBasliderAcra} from './basliderCore';
 import {
   evaluateTurkishSentenceQuality,
@@ -570,9 +570,8 @@ export async function runAutonomousKnowledgePipeline(
     const matchedSemantic = prevMemory.semantic.facts.filter(
       (f) =>
         f.auditStatus === 'onaylandi' &&
-        (f.subject === conceptKey ||
-          f.evidenceIds.includes(topicTag) ||
-          foldTurkish(f.rawText).includes(conceptKey)),
+        (f.subject === conceptKey || f.evidenceIds.includes(topicTag)) &&
+        textMentionsConcept(f.rawText, topic),
     );
     const localWordMap =
       matchedSemantic.length > 0

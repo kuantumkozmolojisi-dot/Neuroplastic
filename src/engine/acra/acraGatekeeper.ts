@@ -1,4 +1,5 @@
 import {foldTurkish, tokenizeRaw} from '../turkishNlp';
+import {textMentionsConcept} from './acraPerception';
 import {ACRA_AGENT_PROFILES} from './acraAgentRegistry';
 import {
   constructTurkishSentencesForConcept,
@@ -92,7 +93,7 @@ export function runMandatoryAnswerGatekeeper(params: {
     // Gate 1: Block off-topic inductive leaks or unrelated province/hypothesis pollution on definitional questions
     if (isDef && /^bagimsiz akil yurutme sonucu|^en guclu hipotez/i.test(foldLine)) {
       const mentionsTopic =
-        focusTokens.length === 0 || focusTokens.some((tok) => foldLine.includes(tok));
+        focusTokens.length === 0 || focusTokens.some((tok) => textMentionsConcept(foldLine, tok));
       if (!mentionsTopic || /tumevarim genellemesi|alternatif hipotez/i.test(foldLine)) {
         leakCount += 1;
         rejectedFragments.push(
@@ -118,7 +119,7 @@ export function runMandatoryAnswerGatekeeper(params: {
     if (
       isDef &&
       focusTokens.length > 0 &&
-      !focusTokens.some((token) => foldLine.includes(token))
+      !focusTokens.some((token) => textMentionsConcept(foldLine, token))
     ) {
       leakCount += 1;
       rejectedFragments.push(
@@ -237,7 +238,7 @@ export function runMandatoryAnswerGatekeeper(params: {
     (inf) =>
       isDef &&
       focusTokens.length > 0 &&
-      !focusTokens.some((tok) => foldTurkish(inf.conclusionText).includes(tok)),
+      !focusTokens.some((tok) => textMentionsConcept(inf.conclusionText, tok)),
   );
   const reasoningAligned = offTopicInfs.length === 0 && hypotheses.every((h) => h.statement.length > 10);
   checks.push({

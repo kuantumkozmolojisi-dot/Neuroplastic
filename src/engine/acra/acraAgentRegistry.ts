@@ -12,7 +12,7 @@ export const ACRA_AGENT_PROFILES: Record<string, AcraAgentProfile> = {
   'acra-ajan-kapici': {
     id: 'acra-ajan-kapici',
     codename: 'Mizan-G',
-    version: 'v6.0',
+    version: 'v6.1',
     name: 'Mizan-G · Kalite, Mantık & Cümle Hakemi',
     roleTitle: 'Zorunlu Çıkış Kapısı Denetçisi',
     scope:
@@ -22,7 +22,7 @@ export const ACRA_AGENT_PROFILES: Record<string, AcraAgentProfile> = {
   'acra-uzman-taramaci': {
     id: 'acra-uzman-taramaci',
     codename: 'Taramacı',
-    version: 'v5.5',
+    version: 'v5.6',
     name: 'Taramacı · Hızlı Kelime Listeleme & Dağıtım Ajanı',
     roleTitle: 'Anlık Sözcük Tarama & Yetkili Dağıtımı',
     scope:
@@ -32,7 +32,7 @@ export const ACRA_AGENT_PROFILES: Record<string, AcraAgentProfile> = {
   'acra-uzman-sentez': {
     id: 'acra-uzman-sentez',
     codename: 'Derinöz',
-    version: 'v5.5',
+    version: 'v5.6',
     name: 'Derinöz · Sentez & Doğrudan Cevap Uzmanı',
     roleTitle: 'Anlam Sentezi & Net Yanıt',
     scope:
@@ -62,7 +62,7 @@ export const ACRA_AGENT_PROFILES: Record<string, AcraAgentProfile> = {
   'acra-uzman-cumle': {
     id: 'acra-uzman-cumle',
     codename: 'Sözüm',
-    version: 'v5.5',
+    version: 'v5.6',
     name: 'Sözüm · Sözcük Doğrulama & Cümle İnşa Uzmanı',
     roleTitle: 'Özdeşlik & Akıcı Özne-Yüklem İnşası',
     scope:
@@ -72,7 +72,7 @@ export const ACRA_AGENT_PROFILES: Record<string, AcraAgentProfile> = {
   'acra-uzman-anlam': {
     id: 'acra-uzman-anlam',
     codename: 'Özlem',
-    version: 'v5.0',
+    version: 'v5.1',
     name: 'Özlem · Derin Anlam & Kavram Ağı Uzmanı',
     roleTitle: 'Semantik Bağlam & İlişki Çıkarımı',
     scope:
