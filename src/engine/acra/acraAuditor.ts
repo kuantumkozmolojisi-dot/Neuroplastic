@@ -131,6 +131,7 @@ export function auditReasoningSession(
   const knownPremiseIds = new Set([
     ...board.propositions.map((item) => item.id),
     ...board.rules.map((item) => item.id),
+    ...board.inferences.map((item) => item.conclusionProposition.id),
     ...semanticMemory.facts.map((item) => item.id),
     ...semanticMemory.rules.map((item) => item.id),
   ]);
