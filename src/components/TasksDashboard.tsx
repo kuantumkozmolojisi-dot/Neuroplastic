@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ArrowUp,
   Bot,
+  Brain,
   ChevronDown,
   ChevronUp,
   Clock,
@@ -42,7 +43,9 @@ import type {
 } from '../engine/microBrainHierarchy';
 import {AutomationPanel} from './AutomationPanel';
 import {MicroBrainCommandConsole} from './MicroBrainCommandConsole';
+import {AcraBasliderConsole} from './AcraBasliderConsole';
 import {ChatView} from './ChatView';
+import type {AcraMemoryState, AcraSessionResult} from '../engine/acra/types';
 
 interface TasksDashboardProps {
   state: KozaMemoryState;
@@ -51,7 +54,7 @@ interface TasksDashboardProps {
   backendHealth: BackendHealthStatus;
   runningTaskId: string | null;
   autoRunEnabled: boolean;
-  requestedMode?: 'overview' | 'hierarchy' | 'chat';
+  requestedMode?: 'acra' | 'overview' | 'hierarchy' | 'chat';
   onToggleAutoRun: () => void;
   onCreateTask: (topic: string, adapters: WebAdapterId[]) => void;
   onPlanAutonomous10: () => void;
@@ -94,6 +97,10 @@ interface TasksDashboardProps {
   onRunQuickTrain: () => void;
   onToggleAutonomous: () => void;
   onToggleVoice: () => void;
+  acraMemory: AcraMemoryState;
+  acraSessions: AcraSessionResult[];
+  onRunAcra: (input: string, selectedAgentIds?: string[]) => void;
+  onResetAcraMemory: () => void;
 }
 
 const ADAPTER_OPTIONS: Array<{id: WebAdapterId; label: string; note: string}> = [
@@ -145,10 +152,10 @@ export function TasksDashboard(props: TasksDashboardProps) {
     backendHealth,
     runningTaskId,
     autoRunEnabled,
-    requestedMode = 'overview',
+    requestedMode = 'acra',
   } = props;
 
-  const [mode, setMode] = useState<'overview' | 'hierarchy' | 'chat'>(requestedMode);
+  const [mode, setMode] = useState<'acra' | 'overview' | 'hierarchy' | 'chat'>(requestedMode);
   useEffect(() => {
     setMode(requestedMode);
   }, [requestedMode]);
@@ -227,17 +234,32 @@ export function TasksDashboard(props: TasksDashboardProps) {
     <div className="space-y-6">
       {/* Top Mode Switcher: Görev Kuyruğu vs Sohbet & Öğretme */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 dark:border-slate-800 pb-3">
-        <div className="flex items-center gap-6 text-sm">
+        <div className="flex items-center gap-6 text-sm overflow-x-auto">
+          <button
+            type="button"
+            onClick={() => setMode('acra')}
+            className={`relative pb-1 inline-flex items-center gap-1.5 font-medium whitespace-nowrap cursor-pointer transition-colors ${
+              mode === 'acra'
+                ? 'text-slate-900 dark:text-white'
+                : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+            }`}
+          >
+            <Brain className="w-3.5 h-3.5 text-[#38BDF8]" />
+            <span>Başlider Akıl</span>
+            {mode === 'acra' && (
+              <span className="absolute left-0 right-0 -bottom-[13px] h-[2px] bg-[#E8A849]" />
+            )}
+          </button>
           <button
             type="button"
             onClick={() => setMode('overview')}
-            className={`relative pb-1 font-medium cursor-pointer transition-colors ${
+            className={`relative pb-1 font-medium whitespace-nowrap cursor-pointer transition-colors ${
               mode === 'overview'
                 ? 'text-slate-900 dark:text-white'
                 : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
-            Görev Orkestratörü
+            Görev Kuyruğu
             {mode === 'overview' && (
               <span className="absolute left-0 right-0 -bottom-[13px] h-[2px] bg-[#E8A849]" />
             )}
@@ -245,14 +267,14 @@ export function TasksDashboard(props: TasksDashboardProps) {
           <button
             type="button"
             onClick={() => setMode('hierarchy')}
-            className={`relative pb-1 inline-flex items-center gap-1.5 font-medium cursor-pointer transition-colors ${
+            className={`relative pb-1 inline-flex items-center gap-1.5 font-medium whitespace-nowrap cursor-pointer transition-colors ${
               mode === 'hierarchy'
                 ? 'text-slate-900 dark:text-white'
                 : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
             <Crown className="w-3.5 h-3.5 text-[#E8A849]" />
-            <span>Başkan & Usta Başı (Sıfır API)</span>
+            <span>Ajan Piramidi</span>
             {mode === 'hierarchy' && (
               <span className="absolute left-0 right-0 -bottom-[13px] h-[2px] bg-[#E8A849]" />
             )}
@@ -260,14 +282,14 @@ export function TasksDashboard(props: TasksDashboardProps) {
           <button
             type="button"
             onClick={() => setMode('chat')}
-            className={`relative pb-1 inline-flex items-center gap-1.5 font-medium cursor-pointer transition-colors ${
+            className={`relative pb-1 inline-flex items-center gap-1.5 font-medium whitespace-nowrap cursor-pointer transition-colors ${
               mode === 'chat'
                 ? 'text-slate-900 dark:text-white'
                 : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
             }`}
           >
             <MessageSquare className="w-3.5 h-3.5" />
-            <span>Sohbet & Öğretme</span>
+            <span>Sohbet</span>
             {mode === 'chat' && (
               <span className="absolute left-0 right-0 -bottom-[13px] h-[2px] bg-[#E8A849]" />
             )}
@@ -276,16 +298,16 @@ export function TasksDashboard(props: TasksDashboardProps) {
 
         <div className="flex flex-wrap items-center gap-2 text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
           <span>
-            Kota: {state.modelConfig?.usedWebQueriesToday ?? 0}/{currentLimit} (kalan {quota.remaining})
+            Kota {state.modelConfig?.usedWebQueriesToday ?? 0}/{currentLimit}
           </span>
           {props.onUpdateQuota && currentLimit < 2000 && (
             <button
               type="button"
               onClick={() => props.onUpdateQuota?.(Math.min(2000, currentLimit + 500))}
-              className="px-1.5 py-0.5 rounded border border-slate-300 dark:border-slate-700 text-[11px] text-slate-700 dark:text-slate-200 hover:border-[#E8A849] cursor-pointer"
+              className="text-[#0284C7] dark:text-[#7DD3FC] hover:underline cursor-pointer"
               title="Günlük web kotasını +500 artır"
             >
-              +500 Artır
+              +500
             </button>
           )}
           <span aria-hidden="true">·</span>
@@ -299,7 +321,14 @@ export function TasksDashboard(props: TasksDashboardProps) {
         </div>
       </div>
 
-      {mode === 'hierarchy' ? (
+      {mode === 'acra' ? (
+        <AcraBasliderConsole
+          memory={props.acraMemory}
+          sessions={props.acraSessions}
+          onRunAcra={props.onRunAcra}
+          onResetAcraMemory={props.onResetAcraMemory}
+        />
+      ) : mode === 'hierarchy' ? (
         <MicroBrainCommandConsole
           customAgents={props.customMicroAgents}
           reports={props.hierarchyReports}

@@ -1,0 +1,242 @@
+export type AcraMemoryLayer = 'working' | 'episodic' | 'semantic' | 'procedural';
+
+export type ReasoningMode = 'tumdengelim' | 'tumevarim' | 'abduksiyon';
+
+export type AuditStatus = 'bekliyor' | 'onaylandi' | 'reddedildi' | 'ihtiyatli';
+
+export interface AcraProposition {
+  id: string;
+  subject: string;
+  relation: string;
+  object: string;
+  polarity: 1 | -1; // 1 = positive assertion, -1 = negation
+  quantifier: 'tum' | 'bazi' | 'tekil' | 'kosul';
+  rawText: string;
+  source: 'girdi' | 'uzman' | 'cikarim' | 'semantik_bellek';
+  evidenceIds: string[];
+  confidence: number; // 0..1
+  auditStatus: AuditStatus;
+}
+
+export interface AcraRule {
+  id: string;
+  kind: 'taksonomi' | 'kosul' | 'nedensellik' | 'esik' | 'secenek';
+  antecedent: {subject?: string; relation: string; object: string; polarity: 1 | -1};
+  consequent: {subject?: string; relation: string; object: string; polarity: 1 | -1};
+  threshold?: {variable: string; op: '>' | '>=' | '<' | '<='; limit: number};
+  rawText: string;
+  source: 'girdi' | 'tumevarim' | 'cikarim' | 'semantik_bellek';
+  supportCount: number;
+  confidence: number;
+  auditStatus: AuditStatus;
+}
+
+export interface AcraGap {
+  id: string;
+  description: string;
+  targetConcept: string;
+  severity: 'dusuk' | 'orta' | 'yuksek';
+  resolved: boolean;
+}
+
+export interface AcraPerceptionResult {
+  goal: string;
+  intent: 'cikarim_sorgusu' | 'neden_aciklama' | 'dogrulama' | 'dilbilgisi' | 'kod_muhendisligi' | 'genel_analiz';
+  propositions: AcraProposition[];
+  rules: AcraRule[];
+  entities: string[];
+  gaps: AcraGap[];
+  numericExpressions: Array<{expr: string; value: number}>;
+  namedValues: Array<{name: string; value: number; rawText: string}>;
+  detectedDomains: string[];
+}
+
+export interface AcraInferenceRecord {
+  id: string;
+  mode: ReasoningMode;
+  subMode?: 'kategorik_kiyas' | 'gecisli_taksonomi' | 'modus_ponens' | 'modus_tollens' | 'kosul_zinciri' | 'secenek_eleme' | 'esik_karari' | 'tumevarim' | 'abduksiyon';
+  premiseIds: string[];
+  usedSemanticMemory?: boolean;
+  ruleUsed: string;
+  conclusionText: string;
+  conclusionProposition: AcraProposition;
+  evidenceTrail: string[];
+  confidence: number;
+  isNovelConclusion: boolean;
+  cycle: number;
+  auditStatus: AuditStatus;
+  auditNote?: string;
+}
+
+export interface AcraHypothesis {
+  id: string;
+  statement: string;
+  proposedCause: string;
+  supportingEvidenceIds: string[];
+  counterEvidenceIds: string[];
+  plausibilityScore: number; // 0..100
+  status: 'desteklendi' | 'elenmis' | 'belirsiz';
+  testSummary: string;
+}
+
+export interface AcraPlanStep {
+  stepNo: number;
+  cycle: number;
+  action: string;
+  owner: string;
+  reason: string;
+  status: 'tamamlandi' | 'revize_edildi' | 'atlandi';
+  durationMs: number;
+}
+
+export interface AcraExecutionPlan {
+  maxCycles: number;
+  cyclesRun: number;
+  replanCount: number;
+  loopGuardTriggered: boolean;
+  replanReasons: string[];
+  steps: AcraPlanStep[];
+}
+
+export type AcraEventType =
+  | 'algilama_tamamlandi'
+  | 'plan_olusturuldu'
+  | 'uzman_raporu'
+  | 'cikarim_eklendi'
+  | 'hipotez_test_edildi'
+  | 'plan_revize_edildi'
+  | 'denetci_karari'
+  | 'metabilis_degerlendirmesi'
+  | 'ogrenme_kaydedildi'
+  | 'dongu_korumasi_tetiklendi';
+
+export interface AcraEvent {
+  id: string;
+  timestamp: number;
+  cycle: number;
+  type: AcraEventType;
+  emitter: string;
+  summary: string;
+}
+
+export interface AcraSpecialistContribution {
+  agentId: string;
+  agentName: string;
+  domain: string;
+  summary: string;
+  proposedPropositions: AcraProposition[];
+  proposedRules: AcraRule[];
+  findings: string[];
+  confidence: number;
+  auditStatus: AuditStatus;
+  rejectionReason?: string;
+}
+
+export interface AcraBlackboard {
+  sessionId: string;
+  goal: string;
+  activeCycle: number;
+  propositions: AcraProposition[];
+  rules: AcraRule[];
+  inferences: AcraInferenceRecord[];
+  hypotheses: AcraHypothesis[];
+  gaps: AcraGap[];
+  specialistContributions: AcraSpecialistContribution[];
+  contradictions: string[];
+}
+
+export interface AcraAuditReport {
+  passed: boolean;
+  reviewedCount: number;
+  approvedIds: string[];
+  rejectedIds: string[];
+  blockedFromSemanticCount: number;
+  contradictionsDetected: string[];
+  findings: Array<{targetId: string; status: AuditStatus; reason: string}>;
+  summary: string;
+}
+
+export interface AcraMetacognitionReport {
+  calibrationScore: number; // 0..100
+  assumptionCount: number;
+  epistemicWarnings: string[];
+  blindSpots: string[];
+  loopRiskDetected: boolean;
+  selfCritique: string;
+}
+
+export interface AcraEpisode {
+  id: string;
+  timestamp: number;
+  goal: string;
+  intent: AcraPerceptionResult['intent'];
+  cyclesRun: number;
+  novelConclusionsCount: number;
+  auditPassed: boolean;
+  blockedFalseClaims: number;
+  overallConfidence: number;
+  lessonLearned: string;
+}
+
+export interface AcraProceduralStrategy {
+  id: string;
+  name: string;
+  triggerIntent: AcraPerceptionResult['intent'] | 'genel';
+  description: string;
+  weight: number; // 0.1 .. 1.0 learned from real audit outcomes
+  usageCount: number;
+  successCount: number;
+  failureCount: number;
+  lastUpdatedAt: number;
+}
+
+export interface AcraWorkingMemory {
+  lastSessionId: string | null;
+  activeGoal: string | null;
+  focusEntities: string[]; // Bounded <= 9 items (7±2 capacity)
+  pendingGapCount: number;
+  lastCycleCount: number;
+}
+
+export interface AcraMemoryState {
+  version: 1;
+  working: AcraWorkingMemory;
+  episodic: AcraEpisode[];
+  semantic: {
+    facts: AcraProposition[];
+    rules: AcraRule[];
+  };
+  procedural: AcraProceduralStrategy[];
+  updatedAt: number;
+}
+
+export interface AcraLearningDelta {
+  factsPromotedToSemantic: number;
+  rulesPromotedToSemantic: number;
+  falseClaimsBlocked: number;
+  strategyUpdatedId: string;
+  strategyWeightDelta: number;
+  note: string;
+}
+
+export interface AcraSessionResult {
+  sessionId: string;
+  timestamp: number;
+  input: string;
+  zeroExternalApi: true;
+  perception: AcraPerceptionResult;
+  plan: AcraExecutionPlan;
+  blackboard: AcraBlackboard;
+  events: AcraEvent[];
+  specialistContributions: AcraSpecialistContribution[];
+  inferences: AcraInferenceRecord[];
+  novelConclusions: AcraInferenceRecord[];
+  hypotheses: AcraHypothesis[];
+  audit: AcraAuditReport;
+  metacognition: AcraMetacognitionReport;
+  learningDelta: AcraLearningDelta;
+  finalAnswer: string;
+  overallConfidence: number;
+  durationMs: number;
+  memoryAfter: AcraMemoryState;
+}

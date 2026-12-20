@@ -110,6 +110,13 @@ import {
   runPresidentForemanWorkers,
   spawnCustomMicroAgent,
 } from './engine/microBrainHierarchy';
+import {AcraMemoryState, AcraSessionResult} from './engine/acra/types';
+import {
+  createInitialAcraMemory,
+  loadAcraMemoryFromIndexedDB,
+  saveAcraMemoryToIndexedDB,
+} from './engine/acra/acraMemory';
+import {runBasliderAcra} from './engine/acra/basliderCore';
 
 const DEFAULT_AUTOMATION_RULES: AutomationRule[] = [
   {
@@ -171,7 +178,7 @@ export default function App() {
   const [state, setState] = useState<KozaMemoryState>(() => loadState());
   const [snapshots, setSnapshots] = useState<MemorySnapshotMeta[]>([]);
   const [activeTab, setActiveTab] = useState<TabId>('tasks');
-  const [tasksMode, setTasksMode] = useState<'overview' | 'hierarchy' | 'chat'>('overview');
+  const [tasksMode, setTasksMode] = useState<'acra' | 'overview' | 'hierarchy' | 'chat'>('acra');
   const [resultsSubTab, setResultsSubTab] = useState<ResultsCenterTab>('reports');
   const [runningTaskId, setRunningTaskId] = useState<string | null>(null);
   const [runningRuleId, setRunningRuleId] = useState<string | null>(null);
@@ -204,6 +211,9 @@ export default function App() {
     return [];
   });
   const [hierarchyReports, setHierarchyReports] = useState<HierarchyExecutionReport[]>([]);
+  const [acraMemory, setAcraMemory] = useState<AcraMemoryState>(() => createInitialAcraMemory());
+  const [acraSessions, setAcraSessions] = useState<AcraSessionResult[]>([]);
+  const acraHydratedRef = useRef<boolean>(false);
   const [backendHealth, setBackendHealth] = useState<BackendHealthStatus>({
     connected: false,
     backgroundWorkerActive: false,
@@ -226,9 +236,11 @@ export default function App() {
 
   const lastActivityRef = useRef<number>(Date.now());
   const stateRef = useRef<KozaMemoryState>(state);
+  const acraMemoryRef = useRef<AcraMemoryState>(acraMemory);
   const hydratedRef = useRef<boolean>(false);
 
   stateRef.current = state;
+  acraMemoryRef.current = acraMemory;
 
   const evolution = useMemo(() => computeEvolution(state), [state]);
 
@@ -236,9 +248,10 @@ export default function App() {
   useEffect(() => {
     let cancelled = false;
     (async () => {
-      const [stored, snaps] = await Promise.all([
+      const [stored, snaps, storedAcra] = await Promise.all([
         loadStateFromIndexedDB(),
         listMemorySnapshots(),
+        loadAcraMemoryFromIndexedDB(),
       ]);
       if (cancelled) return;
       if (stored) {
@@ -248,8 +261,15 @@ export default function App() {
       } else {
         await saveStateToIndexedDB(stateRef.current);
       }
+      if (storedAcra) {
+        acraMemoryRef.current = storedAcra;
+        setAcraMemory(storedAcra);
+      } else {
+        await saveAcraMemoryToIndexedDB(acraMemoryRef.current);
+      }
       setSnapshots(snaps);
       hydratedRef.current = true;
+      acraHydratedRef.current = true;
     })();
     void checkBackendStatus().then((status) => {
       if (!cancelled) setBackendHealth(status);
@@ -314,6 +334,15 @@ export default function App() {
     }, 300);
     return () => window.clearTimeout(timer);
   }, [state]);
+
+  // Persist Başlider ACRA 4-layer memory to IndexedDB
+  useEffect(() => {
+    if (!acraHydratedRef.current) return;
+    const timer = window.setTimeout(() => {
+      void saveAcraMemoryToIndexedDB(acraMemory);
+    }, 250);
+    return () => window.clearTimeout(timer);
+  }, [acraMemory]);
 
   // Autonomous analytical reflection when idle
   useEffect(() => {
@@ -853,6 +882,22 @@ export default function App() {
     setCustomMicroAgents((prev) => prev.filter((a) => a.id !== agentId));
   }, []);
 
+  const handleRunAcra = useCallback((input: string, selectedAgentIds?: string[]) => {
+    lastActivityRef.current = Date.now();
+    const result = runBasliderAcra(input, acraMemoryRef.current, {selectedAgentIds});
+    acraMemoryRef.current = result.memoryAfter;
+    setAcraMemory(result.memoryAfter);
+    setAcraSessions((prevSessions) => [result, ...prevSessions].slice(0, 20));
+  }, []);
+
+  const handleResetAcraMemory = useCallback(() => {
+    const fresh = createInitialAcraMemory();
+    acraMemoryRef.current = fresh;
+    setAcraMemory(fresh);
+    setAcraSessions([]);
+    void saveAcraMemoryToIndexedDB(fresh);
+  }, []);
+
   const handleRunNextRunnable = useCallback(() => {
     if (runningTaskId) return;
     const nextTask = getNextRunnableTask(stateRef.current);
@@ -1135,7 +1180,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => {
-              setTasksMode('overview');
+              setTasksMode('acra');
               setActiveTab('tasks');
             }}
             className="font-display text-xl font-semibold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0 cursor-pointer"
@@ -1151,7 +1196,6 @@ export default function App() {
                   key={item.id}
                   type="button"
                   onClick={() => {
-                    if (item.id === 'tasks') setTasksMode('overview');
                     setActiveTab(item.id);
                   }}
                   className={`relative py-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
@@ -1239,6 +1283,10 @@ export default function App() {
             onRunQuickTrain={handleQuickTrain}
             onToggleAutonomous={handleToggleAutonomous}
             onToggleVoice={handleToggleVoice}
+            acraMemory={acraMemory}
+            acraSessions={acraSessions}
+            onRunAcra={handleRunAcra}
+            onResetAcraMemory={handleResetAcraMemory}
           />
         )}
 
@@ -1321,7 +1369,6 @@ export default function App() {
               key={item.id}
               type="button"
               onClick={() => {
-                if (item.id === 'tasks') setTasksMode('overview');
                 setActiveTab(item.id);
               }}
               className={`h-full flex flex-col items-center justify-center gap-0.5 text-[11px] font-medium transition-colors cursor-pointer ${

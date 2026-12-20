@@ -1,0 +1,775 @@
+import {FormEvent, useState} from 'react';
+import {
+  Activity,
+  Brain,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Copy,
+  Database,
+  GitBranch,
+  History,
+  Layers,
+  Play,
+  Plus,
+  RotateCcw,
+  ShieldCheck,
+  SlidersHorizontal,
+  XCircle,
+} from 'lucide-react';
+import {AcraMemoryState, AcraSessionResult} from '../engine/acra/types';
+
+interface AcraBasliderConsoleProps {
+  memory: AcraMemoryState;
+  sessions: AcraSessionResult[];
+  onRunAcra: (input: string, selectedAgentIds?: string[]) => void;
+  onResetAcraMemory: () => void;
+}
+
+const CHALLENGE_EXAMPLES: Array<{label: string; prompt: string}> = [
+  {
+    label: 'Tümdengelim (Kıyas)',
+    prompt: 'Tüm kuşlar tüylüdür. Penguen bir kuştur. O halde penguen nasıldır?',
+  },
+  {
+    label: 'Kural Zinciri (A→B→C)',
+    prompt:
+      'Sıcaklık artarsa buharlaşma artar. Buharlaşma artarsa nem yükselir. Nem yükselirse yağış olasılığı artar.',
+  },
+  {
+    label: 'Tersleme (Modus Tollens)',
+    prompt: 'Tüm balıklar solungaçla nefes alır. Balina solungaçla nefes almıyor.',
+  },
+  {
+    label: 'Seçenek & Sayısal Eşik',
+    prompt:
+      'Ya sunucu güncellenir veya yedek sistem devreye girer. Sunucu güncellenmiyor. Sıcaklık 108 derece.',
+  },
+  {
+    label: 'Kök Neden & Strateji',
+    prompt: 'Zemin ıslak, elektrik kesildi ve sunucu yavaşladı. Ne olmuş olabilir?',
+  },
+  {
+    label: 'Orantı, Dil & Python',
+    prompt:
+      '3 sunucu 120 GB bellek kullanıyorsa 5 sunucu kaç GB kullanır? Ayrıca BFS ile en kısa yol bulan Python fonksiyonu yaz.',
+  },
+];
+
+const SPECIALIST_CATALOG = [
+  {
+    id: 'acra-uzman-mantik',
+    name: 'Mantık & Tutarlılık Uzmanı',
+    scope: 'Tümel/tikel kıyas, kural zinciri, Modus Tollens terslemesi ve seçenek eleme denetimi.',
+  },
+  {
+    id: 'acra-uzman-anlam',
+    name: 'Derin Anlam & Kavram Uzmanı',
+    scope: 'Kavram eşleştirme, örtük eş anlam bağları ve varlık-ilişki haritası.',
+  },
+  {
+    id: 'acra-uzman-matematik',
+    name: 'Nicel Mantık & Denklem Uzmanı',
+    scope: 'Sıfır-eval aritmetik, adlandırılmış değişkenler, orantı, yüzde ve istatistik.',
+  },
+  {
+    id: 'acra-uzman-strateji',
+    name: 'Kök Neden & Strateji Uzmanı',
+    scope: 'Belirti analizi, risk sıralaması ve öncelikli tanı eylem adımları.',
+  },
+  {
+    id: 'acra-uzman-dilbilgisi',
+    name: 'A–Z Türkçe Dil Bilgisi Uzmanı',
+    scope: 'Hece, ses olayları, fiilimsi/olumsuzluk/çatı, kök-ek, cümle ögeleri ve imla.',
+  },
+  {
+    id: 'acra-uzman-python',
+    name: '5’li Python Mühendislik Ekibi',
+    scope: 'BFS/Yığın/Asal sentez, statik AST incelemesi, SQL/döngü güvenlik denetimi ve test üretimi.',
+  },
+];
+
+const CHECKLIST_ITEMS = [
+  {no: '01', name: 'Bilişsel Çekirdek', desc: 'Özerk çıkarım, karar ve orkestrasyon merkezi'},
+  {no: '02', name: 'Algılama Motoru', desc: 'Önerme, kural, seçenek, eşik ve olumsuzluk ayrıştırma'},
+  {no: '03', name: 'Akıl Yürütme Motoru', desc: 'Tümdengelim, Tersleme, Seçenek Eleme, Tümevarım, Abdüksiyon'},
+  {no: '04', name: 'Hipotez Motoru', desc: 'Çoklu rakip açıklama üretimi ve kanıtla eleme'},
+  {no: '05', name: 'Dinamik Planlayıcı', desc: 'Yeniden planlama + sonsuz döngü koruması'},
+  {no: '06', name: 'Ortak Çalışma Alanı', desc: 'Blackboard + tipli Event Bus iletişimi'},
+  {no: '07', name: '6 Uzman Ajan', desc: 'Mantık, Anlam, Matematik, Strateji, Dil Bilgisi, Python'},
+  {no: '08', name: 'Bağımsız Denetçi', desc: 'Kanıt izi kontrolü ve çelişkili iddiayı engelleme'},
+  {no: '09', name: 'Dört Katmanlı Bellek', desc: 'Çalışma, episodik, semantik ve prosedürel kalıcı bellek'},
+  {no: '10', name: 'Metabiliş', desc: 'Kalibrasyon, kör nokta ve varsayım öz-eleştirisi'},
+  {no: '11', name: 'Öğrenme Mekanizması', desc: 'Yalnızca doğrulanmış veri & strateji ağırlığı güncelleme'},
+  {no: '12', name: 'Vitest & Entegrasyon', desc: 'Otonom çıkarım, çelişki, döngü ve uzman testleri'},
+];
+
+const SUBMODE_TR: Record<string, string> = {
+  kategorik_kiyas: 'Kategorik Kıyas',
+  gecisli_taksonomi: 'Geçişli Sınıflama',
+  modus_ponens: 'Koşullu Çıkarım',
+  modus_tollens: 'Tersinden Eleme (Modus Tollens)',
+  kosul_zinciri: 'Kural Zincirleme (A → C)',
+  secenek_eleme: 'Seçenek Eleme',
+  esik_karari: 'Sayısal Eşik Kararı',
+  tumevarim: 'Tümevarım Genellemesi',
+  abduksiyon: 'Abdüktif Kök Neden',
+};
+
+export function AcraBasliderConsole({
+  memory,
+  sessions,
+  onRunAcra,
+  onResetAcraMemory,
+}: AcraBasliderConsoleProps) {
+  const [input, setInput] = useState('');
+  const [teachInput, setTeachInput] = useState('');
+  const [activeSubTab, setActiveSubTab] = useState<'reasoning' | 'blackboard' | 'memory' | 'scope'>(
+    'reasoning',
+  );
+  const [selectedSessionId, setSelectedSessionId] = useState<string | null>(null);
+  const [showAgentPicker, setShowAgentPicker] = useState(false);
+  const [pickedAgentIds, setPickedAgentIds] = useState<string[]>([]);
+  const [expandedAgentId, setExpandedAgentId] = useState<string | null>(null);
+  const [copiedAnswer, setCopiedAnswer] = useState(false);
+
+  const activeSession =
+    (selectedSessionId ? sessions.find((s) => s.sessionId === selectedSessionId) : null) ||
+    sessions[0] ||
+    null;
+
+  const handleSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    const cleaned = input.trim();
+    if (!cleaned) return;
+    onRunAcra(cleaned, pickedAgentIds.length > 0 ? pickedAgentIds : undefined);
+    setSelectedSessionId(null);
+    setInput('');
+  };
+
+  const handleTeachRule = (e: FormEvent) => {
+    e.preventDefault();
+    const cleaned = teachInput.trim();
+    if (!cleaned) return;
+    onRunAcra(cleaned);
+    setTeachInput('');
+  };
+
+  const togglePickedAgent = (id: string) => {
+    setPickedAgentIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  };
+
+  const handleCopyAnswer = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedAnswer(true);
+      setTimeout(() => setCopiedAnswer(false), 1600);
+    } catch {
+      // Ignore clipboard failure
+    }
+  };
+
+  return (
+    <div className="space-y-6">
+      {/* Unified Command Deck (Single-Elevation, Zero Nested Card Clutter) */}
+      <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#10151E] overflow-hidden">
+        {/* Top Row: Identity + Clean Segmented Switch */}
+        <div className="px-5 py-4 md:px-6 flex flex-wrap items-center justify-between gap-4 border-b border-slate-200/80 dark:border-slate-800/80">
+          <div>
+            <h1 className="font-display text-xl md:text-2xl font-semibold text-slate-900 dark:text-white tracking-tight">
+              Başlider Bilişsel Çekirdek
+            </h1>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+              Harici API olmadan kıyas, tersleme, kural zinciri, hipotez ve 6 uzman ajanla bağımsız akıl yürütür.
+            </p>
+          </div>
+
+          <div className="flex items-center gap-1 p-1 rounded-lg bg-slate-100 dark:bg-[#0B0F17] border border-slate-200/80 dark:border-slate-800 overflow-x-auto">
+            {[
+              {id: 'reasoning' as const, label: 'Analiz & Kanıt', icon: Brain},
+              {id: 'blackboard' as const, label: 'Ortak Alan', icon: Activity},
+              {id: 'memory' as const, label: '4 Katmanlı Bellek', icon: Database},
+              {id: 'scope' as const, label: 'Uzman Kapsamı', icon: Layers},
+            ].map((t) => {
+              const Icon = t.icon;
+              const active = activeSubTab === t.id;
+              return (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setActiveSubTab(t.id)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                    active
+                      ? 'bg-white dark:bg-[#161D2A] text-slate-900 dark:text-white shadow-sm'
+                      : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  <span>{t.label}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Prompt & Controls Area */}
+        <form onSubmit={handleSubmit} className="p-5 md:px-6 space-y-3">
+          <div className="flex flex-col md:flex-row gap-3">
+            <textarea
+              rows={2}
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              placeholder='Öncül, kural veya problem yazın (ör. "Sıcaklık artarsa nem yükselir. Nem yükselirse yağış artar." veya "3 sunucu 120 GB ise 5 sunucu?")...'
+              className="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-[#0B0F17] px-3.5 py-2.5 text-sm text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-[#E8A849]"
+            />
+            <div className="flex md:flex-col gap-2 shrink-0">
+              <button
+                type="submit"
+                disabled={!input.trim()}
+                className="flex-1 md:w-40 px-5 py-2.5 rounded-lg bg-[#E8A849] text-[#090C11] text-xs font-semibold hover:bg-[#F0B65E] disabled:opacity-40 inline-flex items-center justify-center gap-2 cursor-pointer whitespace-nowrap transition-colors"
+              >
+                <Play className="w-4 h-4" />
+                <span>Akıl Yürüt</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowAgentPicker((v) => !v)}
+                className={`px-3 py-1.5 rounded-lg border text-[11px] font-medium inline-flex items-center justify-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors ${
+                  pickedAgentIds.length > 0
+                    ? 'border-[#38BDF8] text-[#0284C7] dark:text-[#7DD3FC]'
+                    : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:border-slate-400'
+                }`}
+              >
+                <SlidersHorizontal className="w-3 h-3" />
+                <span>
+                  {pickedAgentIds.length > 0 ? `${pickedAgentIds.length} Uzman Seçili` : 'Otomatik Uzmanlar'}
+                </span>
+              </button>
+            </div>
+          </div>
+
+          {showAgentPicker && (
+            <div className="pt-2 border-t border-slate-200/80 dark:border-slate-800/80 flex flex-wrap items-center gap-2 text-xs">
+              <span className="text-slate-500 dark:text-slate-400 mr-1">Odak uzmanlar:</span>
+              {SPECIALIST_CATALOG.map((sp) => {
+                const picked = pickedAgentIds.includes(sp.id);
+                return (
+                  <button
+                    key={sp.id}
+                    type="button"
+                    onClick={() => togglePickedAgent(sp.id)}
+                    className={`px-2.5 py-1 rounded-md border text-[11px] font-medium cursor-pointer transition-colors ${
+                      picked
+                        ? 'border-[#38BDF8] bg-[#38BDF8]/10 text-slate-900 dark:text-white'
+                        : 'border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-400 hover:border-slate-400'
+                    }`}
+                  >
+                    {sp.name}
+                  </button>
+                );
+              })}
+              {pickedAgentIds.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setPickedAgentIds([])}
+                  className="text-[11px] text-[#D9822B] dark:text-[#E8A849] hover:underline ml-1 cursor-pointer"
+                >
+                  Tümünü Otomatik Yap
+                </button>
+              )}
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-slate-500 dark:text-slate-400">
+            <span>Örnek senaryolar:</span>
+            {CHALLENGE_EXAMPLES.map((ex) => (
+              <button
+                key={ex.label}
+                type="button"
+                onClick={() => setInput(ex.prompt)}
+                className="text-slate-700 dark:text-slate-300 hover:text-[#D9822B] dark:hover:text-[#E8A849] hover:underline underline-offset-4 cursor-pointer whitespace-nowrap"
+              >
+                {ex.label}
+              </button>
+            ))}
+          </div>
+        </form>
+
+        {/* Bottom 4-Layer Telemetry Strip (Unboxed Tabular Hairline Strip) */}
+        <div className="grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-slate-200/80 dark:divide-slate-800/80 border-t border-slate-200/80 dark:border-slate-800/80 bg-slate-50/60 dark:bg-[#0B0F17] text-xs">
+          <div className="px-5 py-3">
+            <div className="text-slate-500 dark:text-slate-400">Çalışma Belleği</div>
+            <div className="mt-0.5 font-semibold text-slate-900 dark:text-white tabular-nums truncate">
+              {memory.working.focusEntities.length} odak · {memory.working.lastCycleCount} döngü
+            </div>
+          </div>
+          <div className="px-5 py-3">
+            <div className="text-slate-500 dark:text-slate-400">Episodik Deneyim</div>
+            <div className="mt-0.5 font-semibold text-slate-900 dark:text-white tabular-nums">
+              {memory.episodic.length} oturum kaydedildi
+            </div>
+          </div>
+          <div className="px-5 py-3">
+            <div className="text-slate-500 dark:text-slate-400">Doğrulanmış Semantik</div>
+            <div className="mt-0.5 font-semibold text-emerald-600 dark:text-emerald-400 tabular-nums">
+              {memory.semantic.facts.length} olgu · {memory.semantic.rules.length} kural
+            </div>
+          </div>
+          <div className="px-5 py-3">
+            <div className="text-slate-500 dark:text-slate-400">Prosedürel Strateji</div>
+            <div className="mt-0.5 font-semibold text-slate-900 dark:text-white tabular-nums">
+              {memory.procedural.length} uyarlanabilir yöntem
+            </div>
+          </div>
+        </div>
+      </section>
+
+      {activeSubTab === 'reasoning' && (
+        activeSession ? (
+          <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">
+            {/* Primary 8-Column Grounded Result & Proof Panel (Flat Hairline Divisions) */}
+            <section className="xl:col-span-8 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#10151E] overflow-hidden">
+              <div className="p-5 md:p-6 flex flex-wrap items-start justify-between gap-4 border-b border-slate-200/80 dark:border-slate-800/80">
+                <div className="space-y-1 max-w-2xl">
+                  <div className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                    {activeSession.plan.cyclesRun} döngü · {activeSession.plan.replanCount} revizyon ·{' '}
+                    {activeSession.durationMs} ms · Sıfır Dış API
+                  </div>
+                  <h2 className="font-display text-lg font-semibold text-slate-900 dark:text-white">
+                    {activeSession.input}
+                  </h2>
+                </div>
+                <div className="flex items-center gap-4 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyAnswer(activeSession.finalAnswer)}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-slate-200 dark:border-slate-700 text-xs text-slate-600 dark:text-slate-300 hover:border-[#E8A849] cursor-pointer"
+                  >
+                    {copiedAnswer ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                    <span>{copiedAnswer ? 'Kopyalandı' : 'Kopyala'}</span>
+                  </button>
+                  <div className="text-right font-mono tabular-nums">
+                    <div className="text-[11px] text-slate-500 dark:text-slate-400">Güven</div>
+                    <div
+                      className={`text-lg font-semibold ${
+                        activeSession.audit.passed
+                          ? 'text-emerald-600 dark:text-emerald-400'
+                          : 'text-amber-600 dark:text-amber-400'
+                      }`}
+                    >
+                      %{activeSession.overallConfidence}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Grounded Final Synthesis */}
+              <div className="p-5 md:p-6 bg-slate-50/60 dark:bg-[#0D121A] border-b border-slate-200/80 dark:border-slate-800/80 text-sm leading-relaxed text-slate-800 dark:text-slate-200 whitespace-pre-line">
+                {activeSession.finalAnswer}
+              </div>
+
+              {/* Derived Inferences & Proof Chain (Hairline Divided List, No Nested Boxes) */}
+              {activeSession.inferences.length > 0 && (
+                <div className="border-b border-slate-200/80 dark:border-slate-800/80">
+                  <div className="px-5 py-3 md:px-6 flex items-center justify-between text-xs font-semibold text-slate-900 dark:text-white bg-white dark:bg-[#10151E]">
+                    <span className="inline-flex items-center gap-2">
+                      <GitBranch className="w-3.5 h-3.5 text-[#E8A849]" />
+                      <span>Çıkarım & Kanıt Zinciri ({activeSession.inferences.length})</span>
+                    </span>
+                    <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                      {activeSession.novelConclusions.length} yeni bulgu
+                    </span>
+                  </div>
+                  <div className="divide-y divide-slate-200/80 dark:divide-slate-800/80">
+                    {activeSession.inferences.map((inf) => (
+                      <div key={inf.id} className="px-5 py-3.5 md:px-6 text-xs space-y-1">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="font-semibold text-slate-900 dark:text-white">
+                            {SUBMODE_TR[inf.subMode || inf.mode] || inf.mode}
+                            {inf.usedSemanticMemory ? ' · Semantik Bellekten' : ''}
+                          </span>
+                          <span
+                            className={`font-mono tabular-nums ${
+                              inf.auditStatus === 'onaylandi'
+                                ? 'text-emerald-600 dark:text-emerald-400'
+                                : inf.auditStatus === 'reddedildi'
+                                  ? 'text-rose-500'
+                                  : 'text-amber-600 dark:text-amber-400'
+                            }`}
+                          >
+                            {inf.auditStatus === 'onaylandi'
+                              ? 'Onaylandı'
+                              : inf.auditStatus === 'reddedildi'
+                                ? 'Engellendi'
+                                : 'İhtiyatlı'}{' '}
+                            · %{Math.round(inf.confidence * 100)}
+                          </span>
+                        </div>
+                        <div className="text-slate-800 dark:text-slate-200">{inf.conclusionText}</div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                          {inf.evidenceTrail.join('  +  ')}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Hypotheses Strip (When Applicable) */}
+              {activeSession.hypotheses.length > 0 && (
+                <div className="border-b border-slate-200/80 dark:border-slate-800/80">
+                  <div className="px-5 py-3 md:px-6 text-xs font-semibold text-slate-900 dark:text-white">
+                    Sınanan Hipotezler ({activeSession.hypotheses.length})
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-slate-200/80 dark:divide-slate-800/80 border-t border-slate-200/80 dark:border-slate-800/80 text-xs">
+                    {activeSession.hypotheses.map((h) => (
+                      <div key={h.id} className="p-4 md:px-6 space-y-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-semibold text-slate-900 dark:text-white">
+                            {h.status === 'desteklendi'
+                              ? 'Desteklendi'
+                              : h.status === 'elenmis'
+                                ? 'Elendi'
+                                : 'Belirsiz'}
+                          </span>
+                          <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                            %{h.plausibilityScore}
+                          </span>
+                        </div>
+                        <div className="text-slate-800 dark:text-slate-200">{h.statement}</div>
+                        <div className="text-[11px] text-slate-500 dark:text-slate-400">{h.testSummary}</div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Auditor & Metacognition Clean 2-Column Footer */}
+              <div className="grid grid-cols-1 md:grid-cols-2 divide-y md:divide-y-0 md:divide-x divide-slate-200/80 dark:divide-slate-800/80 text-xs">
+                <div className="p-5 md:px-6 space-y-1.5">
+                  <div className="flex items-center gap-2 font-semibold text-slate-900 dark:text-white">
+                    {activeSession.audit.passed ? (
+                      <ShieldCheck className="w-4 h-4 text-emerald-500" />
+                    ) : (
+                      <XCircle className="w-4 h-4 text-rose-500" />
+                    )}
+                    <span>Bağımsız Denetçi</span>
+                  </div>
+                  <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+                    {activeSession.audit.summary}
+                  </p>
+                  {activeSession.audit.contradictionsDetected.length > 0 && (
+                    <ul className="text-rose-600 dark:text-rose-400 space-y-0.5 pt-1">
+                      {activeSession.audit.contradictionsDetected.map((c, i) => (
+                        <li key={i}>• {c}</li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+
+                <div className="p-5 md:px-6 space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="font-semibold text-slate-900 dark:text-white">Metabiliş & Öğrenme</span>
+                    <span className="font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                      Kalibrasyon %{activeSession.metacognition.calibrationScore}
+                    </span>
+                  </div>
+                  <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+                    {activeSession.metacognition.selfCritique}
+                  </p>
+                  <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                    {activeSession.learningDelta.note}
+                  </div>
+                </div>
+              </div>
+            </section>
+
+            {/* Right 4-Column Specialist Breakdown & Clickable Session History */}
+            <aside className="xl:col-span-4 space-y-6">
+              <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#10151E] overflow-hidden">
+                <div className="px-5 py-3.5 border-b border-slate-200/80 dark:border-slate-800/80 flex items-center justify-between">
+                  <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+                    Katkı Veren Uzmanlar ({activeSession.specialistContributions.length})
+                  </h3>
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400">Detay için tıkla</span>
+                </div>
+                <div className="divide-y divide-slate-200/80 dark:divide-slate-800/80 text-xs">
+                  {activeSession.specialistContributions.map((sp) => {
+                    const isOpen = expandedAgentId === sp.agentId;
+                    return (
+                      <div key={sp.agentId} className="p-4 space-y-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setExpandedAgentId(isOpen ? null : sp.agentId)}
+                          className="w-full flex items-start justify-between gap-2 text-left cursor-pointer"
+                        >
+                          <div className="min-w-0">
+                            <div className="font-semibold text-slate-900 dark:text-white">
+                              {sp.agentName}
+                            </div>
+                            <div className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                              {sp.summary}
+                            </div>
+                          </div>
+                          <span className="shrink-0 text-slate-400 mt-0.5">
+                            {isOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                          </span>
+                        </button>
+                        {isOpen && (
+                          <div className="pt-2 border-t border-slate-200/60 dark:border-slate-800/60 space-y-1 text-[11px] text-slate-600 dark:text-slate-300">
+                            {sp.findings.map((f, idx) => (
+                              <div key={idx} className="whitespace-pre-wrap font-sans">
+                                • {f}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+
+              {sessions.length > 0 && (
+                <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#10151E] overflow-hidden">
+                  <div className="px-5 py-3.5 border-b border-slate-200/80 dark:border-slate-800/80 flex items-center gap-2">
+                    <History className="w-4 h-4 text-[#E8A849]" />
+                    <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
+                      Oturum Geçmişi ({sessions.length})
+                    </h3>
+                  </div>
+                  <div className="divide-y divide-slate-200/80 dark:divide-slate-800/80 max-h-[260px] overflow-y-auto text-xs">
+                    {sessions.map((s) => {
+                      const isCurrent = s.sessionId === activeSession.sessionId;
+                      return (
+                        <button
+                          key={s.sessionId}
+                          type="button"
+                          onClick={() => setSelectedSessionId(s.sessionId)}
+                          className={`w-full text-left px-4 py-3 transition-colors cursor-pointer ${
+                            isCurrent
+                              ? 'bg-slate-50 dark:bg-[#161D2A]'
+                              : 'hover:bg-slate-50/60 dark:hover:bg-[#0D121A]'
+                          }`}
+                        >
+                          <div className="font-medium text-slate-900 dark:text-white truncate">
+                            {s.input}
+                          </div>
+                          <div className="mt-0.5 text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                            {s.novelConclusions.length} bulgu · %{s.overallConfidence} ·{' '}
+                            {s.audit.passed ? 'Onaylı' : `${s.audit.blockedFromSemanticCount} engellendi`}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </section>
+              )}
+            </aside>
+          </div>
+        ) : (
+          <section className="rounded-xl border border-dashed border-slate-300 dark:border-slate-800 p-8 text-center text-xs text-slate-500 dark:text-slate-400">
+            Yukarıdan bir problem girin veya hazır senaryolardan birini seçin; Başlider bağımsız çıkarımını, kanıt yolunu ve denetçi onayını göstersin.
+          </section>
+        )
+      )}
+
+      {activeSubTab === 'blackboard' && (
+        <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#10151E] overflow-hidden">
+          {activeSession ? (
+            <div className="grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-slate-200/80 dark:divide-slate-800/80">
+              <div className="p-5 md:p-6 space-y-3">
+                <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
+                  Ortak Çalışma Alanı ({activeSession.blackboard.propositions.length} önerme ·{' '}
+                  {activeSession.blackboard.rules.length} kural)
+                </h2>
+                <div className="divide-y divide-slate-200/80 dark:divide-slate-800/80 max-h-[360px] overflow-y-auto text-xs">
+                  {activeSession.blackboard.rules.map((r) => (
+                    <div key={r.id} className="py-2.5 flex items-baseline justify-between gap-3">
+                      <span className="text-slate-800 dark:text-slate-200">{r.rawText}</span>
+                      <span className="font-mono text-[11px] text-[#D9822B] dark:text-[#E8A849] shrink-0">
+                        {r.kind} · {r.auditStatus}
+                      </span>
+                    </div>
+                  ))}
+                  {activeSession.blackboard.propositions.map((p) => (
+                    <div key={p.id} className="py-2.5 flex items-baseline justify-between gap-3">
+                      <span className="text-slate-800 dark:text-slate-200">{p.rawText}</span>
+                      <span className="font-mono text-[11px] text-slate-500 shrink-0">
+                        {p.source} · {p.auditStatus}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="p-5 md:p-6 space-y-3">
+                <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
+                  Event Bus İletişim Akışı ({activeSession.events.length} olay)
+                </h2>
+                <div className="divide-y divide-slate-200/80 dark:divide-slate-800/80 max-h-[360px] overflow-y-auto text-xs">
+                  {activeSession.events.map((ev) => (
+                    <div key={ev.id} className="py-2.5 space-y-0.5">
+                      <div className="font-mono text-[11px] text-slate-500 dark:text-slate-400">
+                        Döngü {ev.cycle} · {ev.emitter} · {ev.type}
+                      </div>
+                      <div className="text-slate-800 dark:text-slate-200">{ev.summary}</div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
+          ) : (
+            <p className="text-xs text-slate-500 dark:text-slate-400 text-center py-8">
+              İlk oturumu çalıştırdığınızda Blackboard verileri ve Event Bus akışı burada görünür.
+            </p>
+          )}
+        </section>
+      )}
+
+      {activeSubTab === 'memory' && (
+        <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#10151E] overflow-hidden">
+          <div className="p-5 md:p-6 flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 dark:border-slate-800/80">
+            <div>
+              <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
+                4 Katmanlı Kalıcı Bellek & Kural Öğretimi (IndexedDB)
+              </h2>
+              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+                Semantik belleğe öğrettiğiniz her kural Denetçi süzgecinden geçer ve sonraki oturumlarda otomatik kullanılır.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={onResetAcraMemory}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-300 dark:border-slate-700 text-xs text-slate-700 dark:text-slate-300 hover:border-rose-500 cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Belleği Sıfırla</span>
+            </button>
+          </div>
+
+          <form
+            onSubmit={handleTeachRule}
+            className="px-5 py-3.5 md:px-6 border-b border-slate-200/80 dark:border-slate-800/80 bg-slate-50/50 dark:bg-[#0B0F17] flex flex-col sm:flex-row gap-2"
+          >
+            <input
+              type="text"
+              value={teachInput}
+              onChange={(e) => setTeachInput(e.target.value)}
+              placeholder='Semantik belleğe kural veya olgu öğretin (ör. "Tüm asal sayılar yalnızca 1 ve kendisine bölünür.")'
+              className="flex-1 h-9 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#10151E] px-3 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:border-[#E8A849]"
+            />
+            <button
+              type="submit"
+              disabled={!teachInput.trim()}
+              className="h-9 px-3.5 rounded-lg bg-[#38BDF8] text-[#070A0F] text-xs font-semibold hover:bg-[#7DD3FC] disabled:opacity-40 inline-flex items-center justify-center gap-1.5 cursor-pointer shrink-0"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Doğrulayıp Öğret</span>
+            </button>
+          </form>
+
+          <div className="grid grid-cols-1 lg:grid-cols-2 divide-y lg:divide-y-0 lg:divide-x divide-slate-200/80 dark:divide-slate-800/80 text-xs">
+            <div className="p-5 md:p-6 space-y-2.5">
+              <h3 className="font-semibold text-slate-900 dark:text-white">
+                Semantik Bellek ({memory.semantic.rules.length} kural · {memory.semantic.facts.length} olgu)
+              </h3>
+              <div className="divide-y divide-slate-200/80 dark:divide-slate-800/80 max-h-[280px] overflow-y-auto">
+                {memory.semantic.rules.map((r) => (
+                  <div key={r.id} className="py-2.5 flex items-baseline justify-between gap-2">
+                    <span className="text-slate-800 dark:text-slate-200">{r.rawText}</span>
+                    <span className="font-mono text-[11px] text-emerald-600 dark:text-emerald-400 shrink-0">
+                      {r.kind}
+                    </span>
+                  </div>
+                ))}
+                {memory.semantic.facts.map((f) => (
+                  <div key={f.id} className="py-2.5 flex items-baseline justify-between gap-2">
+                    <span className="text-slate-800 dark:text-slate-200">{f.rawText}</span>
+                    <span className="font-mono text-[11px] text-sky-600 dark:text-sky-400 shrink-0">
+                      olgu ({f.evidenceIds.length} kanıt)
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="p-5 md:p-6 space-y-2.5">
+              <h3 className="font-semibold text-slate-900 dark:text-white">
+                Prosedürel Stratejiler & Episodik Dersler
+              </h3>
+              <div className="divide-y divide-slate-200/80 dark:divide-slate-800/80">
+                {memory.procedural.map((st) => (
+                  <div key={st.id} className="py-2.5 flex items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="font-medium text-slate-900 dark:text-white truncate">{st.name}</div>
+                      <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                        {st.successCount}/{st.usageCount} başarılı oturum
+                      </div>
+                    </div>
+                    <span className="font-mono tabular-nums font-semibold text-slate-900 dark:text-white shrink-0">
+                      {st.weight.toFixed(2)}
+                    </span>
+                  </div>
+                ))}
+              </div>
+              {memory.episodic.length > 0 && (
+                <div className="pt-3 border-t border-slate-200/80 dark:border-slate-800/80 space-y-2 max-h-[160px] overflow-y-auto">
+                  {memory.episodic.slice(0, 6).map((ep) => (
+                    <div key={ep.id} className="text-[11px] text-slate-600 dark:text-slate-300">
+                      <span className="font-semibold text-slate-800 dark:text-slate-200">{ep.goal}: </span>
+                      <span>{ep.lessonLearned}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </div>
+        </section>
+      )}
+
+      {activeSubTab === 'scope' && (
+        <section className="rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#10151E] overflow-hidden">
+          <div className="p-5 md:p-6 border-b border-slate-200/80 dark:border-slate-800/80">
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-white">
+              6 Uzman Ajan Kapsamı (Tamamı Sıfır Dış API & Bağımsız Denetçi Bağlı)
+            </h2>
+            <div className="mt-4 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-4 text-xs">
+              {SPECIALIST_CATALOG.map((sp) => (
+                <div key={sp.id} className="space-y-1">
+                  <div className="font-semibold text-slate-900 dark:text-white">{sp.name}</div>
+                  <div className="text-slate-500 dark:text-slate-400 leading-relaxed">{sp.scope}</div>
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="p-5 md:p-6 space-y-3">
+            <div className="flex items-center justify-between text-xs">
+              <span className="font-semibold text-slate-900 dark:text-white">
+                BAŞLİDER ACRA 1.0 Mimari Modüller
+              </span>
+              <span className="font-mono text-emerald-600 dark:text-emerald-400 tabular-nums">
+                12 / 12 Aktif
+              </span>
+            </div>
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-3 text-xs">
+              {CHECKLIST_ITEMS.map((item) => (
+                <div key={item.no} className="flex items-start gap-2">
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0 mt-0.5" />
+                  <div>
+                    <span className="font-semibold text-slate-900 dark:text-white">
+                      {item.no}. {item.name}:{' '}
+                    </span>
+                    <span className="text-slate-500 dark:text-slate-400">{item.desc}</span>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        </section>
+      )}
+    </div>
+  );
+}

@@ -232,6 +232,9 @@ function analyzePhonetics(word: string): {
   if (/(aklı|burnu|şehri|oğlu|ismi|vakti|resmi|gönlü)/i.test(lower)) {
     soundEvents.push('Ünlü düşmesi (hece düşmesi)');
   }
+  if (/(affet|hisset|reddet|zannet|tıbbı|hakkı|sırrı|hattı)/i.test(lower)) {
+    soundEvents.push('Ünsüz türemesi (ikizleşme)');
+  }
 
   return {
     soundEvents: soundEvents.length > 0 ? soundEvents : ['Ekstra ses olayı tespit edilmedi'],
@@ -278,7 +281,7 @@ function guessRootAndSuffixes(rawWord: string): WordGrammarBreakdown {
     }
   }
 
-  // Verb tense & person extraction
+  // Verb tense, compound tense & person extraction
   for (const tp of TENSE_PATTERNS) {
     const idx = working.search(tp.re);
     if (idx >= 2) {
@@ -287,7 +290,16 @@ function guessRootAndSuffixes(rawWord: string): WordGrammarBreakdown {
       const tail = working.slice(idx);
       const match = tail.match(tp.re);
       const tenseChunk = match ? match[0] : tail;
-      const personTail = tail.slice(tenseChunk.length);
+      let personTail = tail.slice(tenseChunk.length);
+      if (/^(du|dü|dı|di|tu|tü|tı|ti)/.test(personTail)) {
+        tenseOrMood = `${tp.label} + Hikâye (-dı)`;
+        inflectional.unshift(`-${personTail.slice(0, 2)} (Hikâye Birleşik Zaman)`);
+        personTail = personTail.slice(2);
+      } else if (/^(mış|miş|muş|müş)/.test(personTail)) {
+        tenseOrMood = `${tp.label} + Rivayet (-mış)`;
+        inflectional.unshift(`-${personTail.slice(0, 3)} (Rivayet Birleşik Zaman)`);
+        personTail = personTail.slice(3);
+      }
       inflectional.unshift(`-${tenseChunk} (${tp.label})`);
       if (personTail) {
         if (/^(im|ım|um|üm|m)$/i.test(personTail)) personLabel = '1. Tekil Kişi (Ben)';
@@ -298,16 +310,44 @@ function guessRootAndSuffixes(rawWord: string): WordGrammarBreakdown {
         inflectional.push(`-${personTail} (${personLabel || 'Kişi Eki'})`);
       }
       working = working.slice(0, idx);
+      // Detect Turkish verb negation (-ma/-me/-mı/-mi/-mu/-mü before tense)
+      const verbNegMatch = working.match(/(mı|mi|mu|mü|ma|me)$/i);
+      if (verbNegMatch && working.length - 2 >= 2) {
+        inflectional.unshift(`-${verbNegMatch[1]} (Olumsuzluk Eki)`);
+        working = working.slice(0, -2);
+      }
+      // Detect Turkish verb voice (Çatı: edilgen/ettirgen/işteş)
+      const voiceMatch = working.match(/(tır|tir|tur|tür|dır|dir|dur|dür|ıl|il|ul|ül|ış|iş|uş|üş)$/i);
+      if (voiceMatch && working.length - voiceMatch[0].length >= 2) {
+        const vs = voiceMatch[0];
+        const vLabel = /^(t|d)/.test(vs)
+          ? 'Ettirgen Çatı'
+          : /l$/.test(vs)
+            ? 'Edilgen Çatı'
+            : 'İşteş Çatı';
+        derivational.unshift(`-${vs} (${vLabel})`);
+        working = working.slice(0, -vs.length);
+      }
       break;
     }
   }
 
-  // Infinitive / participle -mak/-mek
+  // Infinitive / participle / fiilimsi (-mak/-mek, -arak/-erek, -dığı/-diği)
   if (!isVerb && working.length > 4 && /(mak|mek)$/i.test(working)) {
     isVerb = true;
     const m = working.slice(-3);
     derivational.unshift(`-${m} (İsim-fiil / Mastar)`);
     working = working.slice(0, -3);
+  } else if (!isVerb && working.length > 5 && /(arak|erek|ınca|ince|dıkça|dikçe)$/i.test(working)) {
+    const m = working.match(/(arak|erek|ınca|ince|dıkça|dikçe)$/i)![0];
+    derivational.unshift(`-${m} (Zarf-fiil / Ulaç)`);
+    working = working.slice(0, -m.length);
+  } else if (!isVerb && working.length > 5 && /(dığı|diği|duğu|düğü|acak|ecek|an|en)$/i.test(working)) {
+    const m = working.match(/(dığı|diği|duğu|düğü|acak|ecek|an|en)$/i)![0];
+    if (KNOWN_VERB_ROOTS.has(working.slice(0, -m.length))) {
+      derivational.unshift(`-${m} (Sıfat-fiil / Ortaç)`);
+      working = working.slice(0, -m.length);
+    }
   }
 
   // Noun case suffixes
@@ -495,8 +535,19 @@ export function analyzeTurkishGrammarAZ(inputText: string): TurkishGrammarReport
   if (cleaned.split(/\s+/).length >= 3 && !/[.!?…]$/.test(cleaned)) {
     spellingNotes.push('Tamamlanmış cümlenin sonuna uygun noktalama işareti (. ! ?) eklenmelidir.');
   }
-  if (/\b(herşey|hiçbirşey|birşey|yalnızca|yanlız|herkez)\b/i.test(cleaned)) {
-    spellingNotes.push('Yazım uyarısı: "her şey", "bir şey", "yalnız", "herkes" biçiminde yazılır.');
+  if (/\b(herşey|hiçbirşey|birşey|yalnızca|yanlız|herkez|kişi de|bende|sende)\b/i.test(cleaned)) {
+    if (/\b(herşey|hiçbirşey|birşey|yanlız|herkez)\b/i.test(cleaned)) {
+      spellingNotes.push('Yazım uyarısı: "her şey", "bir şey", "yalnız", "herkes" biçiminde yazılır.');
+    }
+  }
+  if (/\b(mi|mı|mu|mü)\b/i.test(cleaned)) {
+    spellingNotes.push('Soru eki "mı/mi/mu/mü" kurala uygun biçimde ayrı yazılmıştır.');
+  }
+  if (/\w+(misin|mısın|musun|müsün|midir|mıdır)\b/i.test(cleaned)) {
+    spellingNotes.push('Yazım uyarısı: Soru eki "mı/mi" kendisinden önce gelen sözcükten ayrı yazılır.');
+  }
+  if (/\b(öyleki|halbuki|çünkü)\b/i.test(cleaned)) {
+    spellingNotes.push('Kalıplaşmış bağlaç "ki" bitişik yazımı kuralı doğrulandı.');
   }
   if (spellingNotes.length === 0) {
     spellingNotes.push('Temel imla ve noktalama kontrolü temiz.');
@@ -577,6 +628,24 @@ function buildPythonTemplateForTask(prompt: string): {
     };
   }
 
+  if (f.includes('parantez') || f.includes('yigin') || f.includes('stack') || f.includes('dengeli')) {
+    return {
+      detectedTask: 'Yığın (Stack) ile Parantez Denge Doğrulayıcı',
+      complexity: 'Zaman: O(n) · Bellek: O(n)',
+      code: `def parantez_dengeli_mi(ifade: str) -> bool:\n    """Tüm (), [], {} parantezlerinin doğru sırada kapanıp kapanmadığını kontrol eder."""\n    yigin: list[str] = []\n    eslesme = {")": "(", "]": "[", "}": "{"}\n    for ch in ifade:\n        if ch in "([{":\n            yigin.append(ch)\n        elif ch in eslesme:\n            if not yigin or yigin.pop() != eslesme[ch]:\n                return False\n    return len(yigin) == 0`,
+      tests: `assert parantez_dengeli_mi("([{}])") is True\nassert parantez_dengeli_mi("([)]") is False`,
+    };
+  }
+
+  if (f.includes('graf') || f.includes('bfs') || f.includes('en kisa') || f.includes('ag')) {
+    return {
+      detectedTask: 'Genişlik Öncelikli Arama (BFS) ile En Kısa Yol',
+      complexity: 'Zaman: O(V + E) · Bellek: O(V)',
+      code: `from collections import deque\n\ndef en_kisa_yol(graf: dict[str, list[str]], baslangic: str, hedef: str) -> list[str]:\n    """Ağırlıksız grafta en kısa düğüm yolunu BFS ile bulur."""\n    if baslangic == hedef:\n        return [baslangic]\n    kuyruk = deque([[baslangic]])\n    ziyaret = {baslangic}\n    while kuyruk:\n        yol = kuyruk.popleft()\n        for komsu in graf.get(yol[-1], []):\n            if komsu == hedef:\n                return yol + [komsu]\n            if komsu not in ziyaret:\n                ziyaret.add(komsu)\n                kuyruk.append(yol + [komsu])\n    return []`,
+      tests: `g = {"A": ["B", "C"], "B": ["D"], "C": ["D"], "D": []}\nassert en_kisa_yol(g, "A", "D") in (["A", "B", "D"], ["A", "C", "D"])`,
+    };
+  }
+
   return {
     detectedTask: 'Tip Korumalı Modüler Veri İşleme Şablonu',
     complexity: 'Zaman: O(n) · Bellek: O(n)',
@@ -636,11 +705,13 @@ export function runPythonCollaborativePipeline(rawInput: string): PythonCollabor
             ? 'O(n) doğrusal zaman'
             : 'O(1) sabit zaman';
 
-    // Stage 4: Safety & bug audit
+    // Stage 4: Deep Safety & Bug Audit
     const alerts: string[] = [];
     if (/\beval\s*\(|\bexec\s*\(/.test(input)) alerts.push('Kritik güvenlik: eval()/exec() kullanımı uzaktan kod enjeksiyon riski doğurur.');
     if (/shell\s*=\s*True/.test(input)) alerts.push('Kritik güvenlik: subprocess içinde shell=True komut enjeksiyonuna açıktır.');
     if (/pickle\.loads?/.test(input)) alerts.push('Güvenlik uyarısı: Güvenilmeyen veride pickle kullanımı tehlikelidir.');
+    if (/SELECT\s+.*f["'].*\{|f["'].*SELECT\s+.*\{/i.test(input)) alerts.push('Kritik güvenlik: SQL sorgusunda f-string enjeksiyon riski var; parametreli sorgu kullanın.');
+    if (/while\s+True\s*:/.test(input) && !/\b(break|return)\b/.test(input)) alerts.push('Sonsuz döngü riski: "while True:" bloğunda break/return çıkış koşulu tespit edilmedi.');
     if (/except\s*:/.test(input)) alerts.push('Hata yönetimi: Çıplak "except:" tüm hataları gizler; özgül istisna tipi belirtin.');
     if (/def\s+\w+\([^)]*=\s*(\[\]|\{\})/.test(input)) alerts.push('Bug riski: Değişebilir varsayılan argüman (=[] veya ={}) çağrılar arasında sızar.');
     if (/==\s*None|!=\s*None/.test(input)) alerts.push('PEP 8: None karşılaştırmalarında "is None" / "is not None" kullanın.');
