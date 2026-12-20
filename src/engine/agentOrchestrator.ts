@@ -21,18 +21,23 @@ export interface AgentDescriptor {
   id: AgentRoleId;
   name: string;
   responsibility: string;
+  inputSchema: string;
+  outputSchema: string;
+  tools: string[];
+  failurePolicy: string;
+  completionCriteria: string;
 }
 
 export const AGENT_ROSTER: AgentDescriptor[] = [
-  {id: 'ana_ajan', name: 'Ana Ajan', responsibility: 'Görevleri böler, önceliklendirir ve uzman ajanları koordine eder.'},
-  {id: 'arastirma', name: 'Araştırma Ajanı', responsibility: 'OpenAlex, Crossref, arXiv ve Vikipedi TR/EN üzerinden gerçek kaynak toplar.'},
-  {id: 'ogrenme', name: 'Öğrenme Ajanı', responsibility: 'Erişilen metinlerden tanım, iddia, örnek ve karşı örnek çıkarır.'},
-  {id: 'dogrulama', name: 'Doğrulama Ajanı', responsibility: 'Kaynakları karşılaştırır, çelişki ve eskilikleri işaretler.'},
-  {id: 'akil_yurutme', name: 'Akıl Yürütme Ajanı', responsibility: 'Kavramlar arası nedensel ve geçişli hipotez bağları kurar.'},
-  {id: 'dil', name: 'Dil Ajanı', responsibility: 'Çok dilli kelime, kök, ek ve örnek cümle adaylarını işler.'},
-  {id: 'hafiza', name: 'Hafıza Ajanı', responsibility: 'Ortak 5 katmanlı hafızayı günceller ve tekrarları birleştirir.'},
-  {id: 'test', name: 'Test Ajanı', responsibility: 'Bağımsız sorular üretir ve gerçek doğruluk ile Brier hatasını ölçer.'},
-  {id: 'merak', name: 'Merak Ajanı', responsibility: 'Başarısız test ve bilgi açıklarından yeni öğrenme hedefleri çıkarır.'},
+  {id: 'ana_ajan', name: 'Ana Ajan', responsibility: 'Görevleri böler, önceliklendirir ve uzman ajanları koordine eder.', inputSchema: 'ResearchTask(topic, priority, adapters)', outputSchema: 'PipelinePlan(domain, subtopics, orderedSteps)', tools: ['inferDomainForTopic', 'buildInitialPipeline', 'getNextRunnableTask'], failurePolicy: 'Plan hatasını görev kaydına yazar; tekrar denenebilir.', completionCriteria: 'Konu alanı ve sıralı araştırma adımları belirlenir.'},
+  {id: 'arastirma', name: 'Araştırma Ajanı', responsibility: 'OpenAlex, Crossref, arXiv ve Vikipedi TR/EN üzerinden gerçek kaynak toplar.', inputSchema: 'topic + subtopic + WebAdapterId[]', outputSchema: 'WebSourceRecord[] + adapterErrors[]', tools: ['runMultiSourceWebSearch', 'OpenAlex', 'Crossref', 'arXiv', 'Wikipedia'], failurePolicy: 'Hata kaydedilir; artan bekleme ile sınırlı yeniden deneme yapılır.', completionCriteria: 'Kaynaklar URL ve adaptör kimliğiyle kaydedilir veya açık hata döner.'},
+  {id: 'ogrenme', name: 'Öğrenme Ajanı', responsibility: 'Erişilen metinlerden tanım, iddia, örnek ve karşı örnek çıkarır.', inputSchema: 'topic + WebSourceRecord[]', outputSchema: 'ExtractedClaim[] + comprehensionDepth', tools: ['extractDeepClaims', 'text segmentation'], failurePolicy: 'Kaynak derinliği yetersizse yüzeysel olarak işaretler.', completionCriteria: 'Her çıkarım kaynak başlığı, URL ve metin derinliğiyle eşleşir.'},
+  {id: 'dogrulama', name: 'Doğrulama Ajanı', responsibility: 'Kaynakları karşılaştırır, çelişki ve eskilikleri işaretler.', inputSchema: 'WebSourceRecord[] + ExtractedClaim[]', outputSchema: 'contradictions[] + independentAdapterCount', tools: ['detectCrossSourceContradictions', 'source URL deduplication'], failurePolicy: 'Yetersiz bağımsız kaynak varsa doğrulanmış statüsü vermez.', completionCriteria: 'Kaynak bağımsızlığı ve çelişkiler kaydedilir; güvenilirlik doğrulukla karıştırılmaz.'},
+  {id: 'akil_yurutme', name: 'Akıl Yürütme Ajanı', responsibility: 'Kavramlar arası nedensel ve geçişli hipotez bağları kurar.', inputSchema: 'ExtractedClaim[] + concept candidates', outputSchema: 'RelationHypothesis[]', tools: ['claim-kind mapping', 'concept graph'], failurePolicy: 'Kanıtı olmayan bağları hipotez olarak bırakır.', completionCriteria: 'Her ilişki kaynak cümlesiyle ve hipotez statüsüyle kaydedilir.'},
+  {id: 'dil', name: 'Dil Ajanı', responsibility: 'Çok dilli kelime, kök, ek ve örnek cümle adaylarını işler.', inputSchema: 'concept candidates + source-language metadata', outputSchema: 'VocabularyEntry candidate', tools: ['createVocabularyEntry', 'foldTurkish'], failurePolicy: 'Yeterli metin yoksa sözlük kaydı üretmez ve bunu loglar.', completionCriteria: 'Yeni terim kaynak cümlesiyle eşleşir; tekrar kayıt açılmaz.'},
+  {id: 'hafiza', name: 'Hafıza Ajanı', responsibility: 'Ortak 5 katmanlı hafızayı günceller ve tekrarları birleştirir.', inputSchema: 'sources + claims + concepts + relations', outputSchema: 'updated concepts, edges, sources and experiences', tools: ['mergeDuplicateConcepts', 'shared KozaMemoryState'], failurePolicy: 'Hafıza yazımı başarısızsa görev tamamlandı sayılmaz.', completionCriteria: 'Kaynaklar ve kavramlar kalıcı state içinde tekilleştirilir.'},
+  {id: 'test', name: 'Test Ajanı', responsibility: 'Bağımsız sorular üretir ve gerçek doğruluk ile Brier hatasını ölçer.', inputSchema: 'learned concepts + benchmark items', outputSchema: 'LabRunReport + accuracyPercent', tools: ['runBenchmarkEvaluation'], failurePolicy: 'Değerlendirme verisi yoksa puan üretmez.', completionCriteria: 'Test sonucu ve ölçüm tarihi kaydedilir.'},
+  {id: 'merak', name: 'Merak Ajanı', responsibility: 'Başarısız test ve bilgi açıklarından yeni öğrenme hedefleri çıkarır.', inputSchema: 'test report + follow-up questions + queued tasks', outputSchema: 'optional ResearchTask', tools: ['computeCuriosityQueue', 'createResearchTask'], failurePolicy: 'Aynı hedef kuyrukta varsa yinelenen görev oluşturmaz.', completionCriteria: 'Düşük performans veya bilgi açığı yeni ve izlenebilir hedefe dönüşür.'},
 ];
 
 export const AGENT_LABEL: Record<AgentRoleId, string> = Object.fromEntries(
