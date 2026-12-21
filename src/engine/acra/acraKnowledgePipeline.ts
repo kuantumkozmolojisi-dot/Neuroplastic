@@ -13,6 +13,7 @@ import {ACRA_AGENT_PROFILES} from './acraAgentRegistry';
 import {runMandatoryAnswerGatekeeper} from './acraGatekeeper';
 import {
   AcraIgnoranceReport,
+  AcraInferenceRecord,
   AcraLiveProgress,
   AcraMemoryState,
   AcraProposition,
@@ -34,6 +35,28 @@ const AGENT_NAMES: Record<string, string> = Object.fromEntries(
 
 function makePipeId(prefix: string, n: number): string {
   return `${prefix}-${Date.now().toString(36)}-${n}`;
+}
+
+/**
+ * Adds only audited, evidence-backed deductions to a synthesized memory answer.
+ * Stored source prose remains evidence; it is not itself treated as the agent's reasoning.
+ */
+export function appendAuditedReasoning(
+  answer: string,
+  inferences: AcraInferenceRecord[],
+): string {
+  const supported = inferences
+    .filter((item) => item.auditStatus === 'onaylandi' && item.evidenceTrail.length > 0 && item.conclusionText.trim().length > 0)
+    .filter((item, index, all) => all.findIndex((candidate) => candidate.conclusionText === item.conclusionText) === index)
+    .slice(0, 4);
+
+  if (supported.length === 0) return answer;
+  return [
+    answer.trim(),
+    '',
+    'Koza’nın kanıta dayalı çıkarımları:',
+    ...supported.map((item) => `• ${item.conclusionText} (dayanak: ${item.ruleUsed}; güven: ${Math.round(item.confidence * 100)}%)`),
+  ].join('\n');
 }
 
 /**
@@ -581,8 +604,10 @@ export async function runAutonomousKnowledgePipeline(
             corpusTexts: matchedSemantic.map((f) => f.rawText),
           })
         : null;
+    // Always rebuild the answer from verified memory. New deductions are an additive,
+    // explicitly labelled layer; they must never disable synthesis or be silently discarded.
     const syn =
-      matchedSemantic.length > 0 && initialSession.novelConclusions.length === 0
+      matchedSemantic.length > 0
         ? synthesizeTopicAnswer({
             topic,
             facts: matchedSemantic,
@@ -591,7 +616,10 @@ export async function runAutonomousKnowledgePipeline(
             rapidWords: localWordMap || undefined,
           })
         : null;
-    const draftSynthesized = syn ? syn.formattedAnswer : initialSession.finalAnswer;
+    const draftSynthesized = appendAuditedReasoning(
+      syn ? syn.formattedAnswer : initialSession.finalAnswer,
+      initialSession.novelConclusions,
+    );
     const gatePass = runMandatoryAnswerGatekeeper({
       input: rawInput,
       draftAnswer: draftSynthesized,
@@ -833,7 +861,10 @@ export async function runAutonomousKnowledgePipeline(
         })
       : null;
 
-  const draftKnowledgeAnswer = syn ? syn.formattedAnswer : finalSession.finalAnswer;
+  const draftKnowledgeAnswer = appendAuditedReasoning(
+    syn ? syn.formattedAnswer : finalSession.finalAnswer,
+    finalSession.novelConclusions,
+  );
   const gatePass = runMandatoryAnswerGatekeeper({
     input: rawInput,
     draftAnswer: draftKnowledgeAnswer,

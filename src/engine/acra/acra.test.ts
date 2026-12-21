@@ -2,6 +2,7 @@ import {describe, expect, it} from 'vitest';
 import {createInitialAcraMemory} from './acraMemory';
 import {runBasliderAcra} from './basliderCore';
 import {
+  appendAuditedReasoning,
   runAutonomousKnowledgePipeline,
   runDepotIntakeRouter,
   verifyDepotDispatchesAndDeliver,
@@ -17,6 +18,41 @@ import {runMandatoryAnswerGatekeeper} from './acraGatekeeper';
 import {AcraLiveProgress} from './types';
 
 describe('BAŞLİDER ACRA 1.0 — Otonom Bilişsel Çekirdek ve Doğrulama Testleri', () => {
+  it('Bellekten tekrar cevap üretirken kanıtlı yeni çıkarımları ekler; onaysız çıkarımı dışarıda bırakır', () => {
+    const base = 'Galata Kulesi — Doğrulanmış Yanıt:\\nGalata Kulesi İstanbul’da bulunan tarihî bir kuledir.';
+    const supported = {
+      id: 'inf-supported',
+      mode: 'tumdengelim' as const,
+      premiseIds: ['fact-a', 'fact-b'],
+      usedSemanticMemory: true,
+      ruleUsed: 'Tarihî yapı + konum öncülleri',
+      conclusionText: 'Bellekteki iki kayıt birlikte kulenin İstanbul tarihi bağlamında incelenmesini destekliyor.',
+      conclusionProposition: {
+        id: 'c1', subject: 'galata kulesi', relation: 'has_context', object: 'istanbul tarihi',
+        polarity: 1 as const, quantifier: 'tekil' as const, rawText: 'test',
+        source: 'cikarim' as const, evidenceIds: ['fact-a', 'fact-b'], confidence: 0.8, auditStatus: 'onaylandi' as const,
+      },
+      evidenceTrail: ['fact-a', 'fact-b'],
+      confidence: 0.8,
+      isNovelConclusion: true,
+      cycle: 1,
+      auditStatus: 'onaylandi' as const,
+    };
+    const unsupported = {
+      ...supported,
+      id: 'inf-unsupported',
+      conclusionText: 'Kanıtsız ve doğrulanmamış iddia.',
+      evidenceTrail: [],
+      confidence: 0.2,
+      auditStatus: 'bekliyor' as const,
+    };
+    const answer = appendAuditedReasoning(base, [supported, unsupported]);
+    expect(answer).toContain('Koza’nın kanıta dayalı çıkarımları');
+    expect(answer).toContain('iki kayıt birlikte');
+    expect(answer).not.toContain('Kanıtsız ve doğrulanmamış');
+    expect(appendAuditedReasoning(base, [])).toBe(base);
+  });
+
   it('1. Daha önce açıkça verilmemiş bir sonucu bağımsız tümdengelimle üretir (ilk sürüm tamamlanma kriteri)', () => {
     const memory = createInitialAcraMemory();
     const res = runBasliderAcra(
