@@ -86,6 +86,18 @@ export function auditReasoningSession(
         continue;
       }
 
+      if (prop.evidenceIds.includes('unverified-math')) {
+        prop.auditStatus = 'reddedildi';
+        conflictFound = true;
+        rejectedIds.push(prop.id);
+        findings.push({
+          targetId: prop.id,
+          status: 'reddedildi',
+          reason: `Sayısal yerine koyma doğrulaması başarısız (${contrib.agentName}): "${prop.rawText}"`,
+        });
+        continue;
+      }
+
       const conflicting = allKnownFacts.find(
         (kf) =>
           kf.subject === prop.subject &&

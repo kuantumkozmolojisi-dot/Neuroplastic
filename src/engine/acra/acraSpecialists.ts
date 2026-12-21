@@ -17,6 +17,11 @@ import {
   detectWordComparisonPairs,
   runRapidWordIndexAndDispatch,
 } from './acraLanguageSynthesis';
+import {runFormalLogicProver} from './acraFormalLogic';
+import {runCspPuzzleSolver} from './acraConstraintSolver';
+import {runDeepMathSolver} from './acraMathSolver';
+import {analyzeKnowledgeAspectGap} from './acraAspectPlanner';
+import {areNodesReachable, buildCausalGraph, nodesMatch, runCausalGraphAnalysis} from './acraCausalGraph';
 
 /**
  * 7. UZMAN AJANLAR BAĞLANTI KATMANI (8 Expanded Zero-API Specialists via Event Bus & Blackboard):
@@ -148,11 +153,17 @@ export function runAcraSpecialists(params: {
           foldTurkish(p.object).includes(foldTurkish(r.antecedent.object)),
       ),
     ).length;
-    const directContradictionPairs = perception.propositions.filter((a) =>
-      perception.propositions.some(
-        (b) => a.id !== b.id && a.subject === b.subject && a.object === b.object && a.polarity !== b.polarity,
-      ),
-    ).length;
+    // Count unordered direct contradiction pairs ONCE (fixes (a,b)+(b,a) double-counting)
+    let directContradictionPairs = 0;
+    for (let i = 0; i < perception.propositions.length; i++) {
+      const a = perception.propositions[i];
+      for (let j = i + 1; j < perception.propositions.length; j++) {
+        const b = perception.propositions[j];
+        if (a.subject === b.subject && a.object === b.object && a.polarity !== b.polarity) {
+          directContradictionPairs += 1;
+        }
+      }
+    }
     logicFindings.push(
       `Tutarlılık Matrisi: ${pairedAntecedentRules}/${perception.rules.length} kural tetikleyici gözlemle eşleşti · ${directContradictionPairs} doğrudan karşıt önerme çifti.`,
     );
@@ -235,21 +246,23 @@ export function runAcraSpecialists(params: {
       }
     }
 
-    // 2. Chain Bridge / Missing Link Detector
+    // 2. Chain Bridge / Missing Link Detector (graph reachability aware — no false positives on A→B→C→D!)
     const condRules = allRulesAvailable.filter((r) => r.kind === 'kosul' || r.kind === 'nedensellik');
+    const graphCheck = buildCausalGraph(allRulesAvailable);
     let bridgeGapFound = false;
     for (let i = 0; i < condRules.length && !bridgeGapFound; i++) {
       for (let j = i + 1; j < condRules.length; j++) {
         const a = condRules[i];
         const b = condRules[j];
-        if (
-          a.source === 'girdi' &&
-          b.source === 'girdi' &&
-          foldTurkish(a.consequent.object) !== foldTurkish(b.antecedent.object) &&
-          foldTurkish(b.consequent.object) !== foldTurkish(a.antecedent.object)
-        ) {
+        if (a.source !== 'girdi' || b.source !== 'girdi') continue;
+        const connected =
+          nodesMatch(a.consequent.object, b.antecedent.object) ||
+          nodesMatch(b.consequent.object, a.antecedent.object) ||
+          areNodesReachable(a.consequent.object, b.antecedent.object, graphCheck.nodes, graphCheck.adjacency) ||
+          areNodesReachable(b.consequent.object, a.antecedent.object, graphCheck.nodes, graphCheck.adjacency);
+        if (!connected) {
           highFindings.push(
-            `Eksik Köprü / Zincir Boşluğu Teşhisi: "${a.consequent.object}" ile "${b.antecedent.object}" arasında doğrudan köprü kuralı eksik; kesin bağlantı için bu iki durumu bağlayan bir ara öncül gerekir.`,
+            `Eksik Köprü / Zincir Boşluğu Teşhisi: "${a.consequent.object}" ile "${b.antecedent.object}" arasında geçişli grafikte dahi köprü kuralı eksik; kesin bağlantı için bu iki durumu bağlayan bir ara öncül gerekir.`,
           );
           bridgeGapFound = true;
           break;
@@ -745,6 +758,200 @@ export function runAcraSpecialists(params: {
     };
     contributions.push(contrib);
     bus.publish(cycle, 'uzman_raporu', contrib.agentName, contrib.summary);
+  }
+
+  // Specialist 9 (NEW): Kanıtçı v1.0 — Formal Propositional Logic AST, Truth-Table & Fallacy Prover
+  const formalReport = runFormalLogicProver(input);
+  if (shouldRun('acra-uzman-kanitci', Boolean(formalReport))) {
+    const prof9 = ACRA_AGENT_PROFILES['acra-uzman-kanitci'];
+    if (formalReport) {
+      const proofProps: AcraProposition[] = [
+        {
+          id: `sp-kanit-${cycle}`,
+          subject: 'bicimsel_kanit',
+          relation: 'verified_result',
+          object: formalReport.entailment
+            ? formalReport.entailment.valid
+              ? 'gecerli'
+              : 'gecersiz'
+            : formalReport.fallaciesDetected.length > 0
+              ? 'yanilgi_saptandi'
+              : formalReport.detectedExpressions[0]?.classification || 'incelendi',
+          polarity: 1,
+          quantifier: 'tekil',
+          rawText: formalReport.summary,
+          source: 'uzman',
+          evidenceIds: ['truth-table-exhaustive-proof'],
+          confidence: 0.99,
+          auditStatus: 'bekliyor',
+        },
+      ];
+      proofProps.forEach((p) => addPropositionToBlackboard(board, p));
+      const contrib: AcraSpecialistContribution = {
+        agentId: prof9.id,
+        agentName: prof9.name,
+        codename: prof9.codename,
+        version: prof9.version,
+        domain: prof9.roleTitle,
+        summary: formalReport.summary,
+        proposedPropositions: proofProps,
+        proposedRules: [],
+        findings: formalReport.findings,
+        confidence: 0.99,
+        auditStatus: 'bekliyor',
+      };
+      contributions.push(contrib);
+      bus.publish(cycle, 'uzman_raporu', contrib.agentName, contrib.summary);
+    }
+  }
+
+  // Specialist 10 (NEW): Sıralayıcı v1.0 — Backtracking CSP, Venn Syllogism & Knights/Knaves Solver
+  const cspReport = runCspPuzzleSolver(input);
+  if (shouldRun('acra-uzman-siralayici', Boolean(cspReport))) {
+    const prof10 = ACRA_AGENT_PROFILES['acra-uzman-siralayici'];
+    if (cspReport) {
+      const cspProps: AcraProposition[] = [
+        {
+          id: `sp-csp-${cycle}`,
+          subject: 'kisit_cozumu',
+          relation: 'verified_result',
+          object: cspReport.ordering
+            ? cspReport.ordering.validPermutations[0]?.join('>') || 'cozum_yok'
+            : cspReport.syllogism
+              ? cspReport.syllogism.valid
+                ? 'gecerli_kiyas'
+                : 'gecersiz_kiyas'
+              : cspReport.knightsKnaves
+                ? `${cspReport.knightsKnaves.assignments.length}_cozum`
+                : 'incelendi',
+          polarity: 1,
+          quantifier: 'tekil',
+          rawText: cspReport.summary,
+          source: 'uzman',
+          evidenceIds: ['csp-exhaustive-backtracking'],
+          confidence: 0.99,
+          auditStatus: 'bekliyor',
+        },
+      ];
+      cspProps.forEach((p) => addPropositionToBlackboard(board, p));
+      const contrib: AcraSpecialistContribution = {
+        agentId: prof10.id,
+        agentName: prof10.name,
+        codename: prof10.codename,
+        version: prof10.version,
+        domain: prof10.roleTitle,
+        summary: cspReport.summary,
+        proposedPropositions: cspProps,
+        proposedRules: [],
+        findings: cspReport.findings,
+        confidence: 0.99,
+        auditStatus: 'bekliyor',
+      };
+      contributions.push(contrib);
+      bus.publish(cycle, 'uzman_raporu', contrib.agentName, contrib.summary);
+    }
+  }
+
+  // Specialist 11 (NEW): Hesapçı v1.0 — Deep Symbolic Math, Algebra, Word Problems & Back-Substitution Proof
+  const deepMath = runDeepMathSolver(input);
+  if (shouldRun('acra-uzman-hesapci', Boolean(deepMath))) {
+    const prof11 = ACRA_AGENT_PROFILES['acra-uzman-hesapci'];
+    if (deepMath) {
+      const mathProps: AcraProposition[] = deepMath.solutions.map((sol, idx) => ({
+        id: `sp-hesap-${cycle}-${idx}`,
+        subject: `math_${sol.category}_${idx}`,
+        relation: 'equals_value',
+        object: Array.isArray(sol.answerValue) ? sol.answerValue.join(',') : String(sol.answerValue),
+        polarity: 1,
+        quantifier: 'tekil',
+        rawText: sol.summary,
+        source: 'uzman',
+        evidenceIds: [
+          `hesapci:${sol.category}`,
+          sol.verified ? 'verified-by:back-substitution' : 'unverified-math',
+        ],
+        confidence: sol.verified ? 0.99 : 0.6,
+        auditStatus: 'bekliyor',
+      }));
+      mathProps.forEach((p) => addPropositionToBlackboard(board, p));
+      const contrib: AcraSpecialistContribution = {
+        agentId: prof11.id,
+        agentName: prof11.name,
+        codename: prof11.codename,
+        version: prof11.version,
+        domain: prof11.roleTitle,
+        summary: deepMath.summary,
+        proposedPropositions: mathProps,
+        proposedRules: [],
+        findings: deepMath.findings,
+        confidence: deepMath.allVerified ? 0.99 : 0.72,
+        auditStatus: 'bekliyor',
+      };
+      contributions.push(contrib);
+      bus.publish(cycle, 'uzman_raporu', contrib.agentName, contrib.summary);
+    }
+  }
+
+  // Specialist 12 (NEW): Sorgulayıcı v1.0 — Aspect-Aware Knowledge Gap & Research Planner
+  const emptyMemForAspect: AcraMemoryState = memory || {
+    version: 1,
+    working: {lastSessionId: null, activeGoal: null, focusEntities: [], pendingGapCount: 0, lastCycleCount: 0},
+    episodic: [],
+    semantic: {facts: [], rules: []},
+    procedural: [],
+    updatedAt: Date.now(),
+  };
+  const aspectReport = analyzeKnowledgeAspectGap(input, emptyMemForAspect);
+  if (shouldRun('acra-uzman-sorgulayici', aspectReport.isExploratoryQuestion)) {
+    const prof12 = ACRA_AGENT_PROFILES['acra-uzman-sorgulayici'];
+    const aspFindings: string[] = [
+      `Odak kavram: "${aspectReport.topic}" · Soru yönü: ${aspectReport.aspectLabel} (${aspectReport.aspect})`,
+      `Bellek durumu: Konu ${aspectReport.hasTopicInMemory ? 'mevcut' : 'yok'} (${aspectReport.matchingTopicFacts.length} olgu) · Yön kapsamı ${aspectReport.hasAspectCoverageInMemory ? 'mevcut' : 'EKSİK'} (${aspectReport.matchingAspectFacts.length} olgu).`,
+      `Önerilen hedefli aramalar: ${aspectReport.suggestedSearchQueries.join(' | ')}`,
+    ];
+    if (aspectReport.honestGapMessage) aspFindings.unshift(aspectReport.honestGapMessage);
+    const contrib: AcraSpecialistContribution = {
+      agentId: prof12.id,
+      agentName: prof12.name,
+      codename: prof12.codename,
+      version: prof12.version,
+      domain: prof12.roleTitle,
+      summary: aspectReport.summary,
+      proposedPropositions: [],
+      proposedRules: [],
+      findings: aspFindings,
+      confidence: 0.94,
+      auditStatus: 'bekliyor',
+    };
+    contributions.push(contrib);
+    bus.publish(cycle, 'uzman_raporu', contrib.agentName, contrib.summary);
+  }
+
+  // Specialist 13 (NEW): Zincirci v1.0 — Multi-Hop Causal Graph, Cycles & Counterfactual Simulator
+  const causalReport = runCausalGraphAnalysis({
+    input,
+    inputRules: perception.rules,
+    allRules: allRulesAvailable,
+  });
+  if (shouldRun('acra-uzman-zincirci', Boolean(causalReport && (causalReport.counterfactual || causalReport.longestChain.length >= 3 || causalReport.cyclesDetected.length > 0)))) {
+    const prof13 = ACRA_AGENT_PROFILES['acra-uzman-zincirci'];
+    if (causalReport) {
+      const contrib: AcraSpecialistContribution = {
+        agentId: prof13.id,
+        agentName: prof13.name,
+        codename: prof13.codename,
+        version: prof13.version,
+        domain: prof13.roleTitle,
+        summary: causalReport.summary,
+        proposedPropositions: [],
+        proposedRules: [],
+        findings: causalReport.findings,
+        confidence: 0.95,
+        auditStatus: 'bekliyor',
+      };
+      contributions.push(contrib);
+      bus.publish(cycle, 'uzman_raporu', contrib.agentName, contrib.summary);
+    }
   }
 
   // Attach transparent routing/evidence metadata to every dispatched specialist.

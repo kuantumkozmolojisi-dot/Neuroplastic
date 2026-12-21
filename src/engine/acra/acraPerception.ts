@@ -1,4 +1,4 @@
-import {evaluateSafeArithmetic} from '../microBrainHierarchy';
+import {evaluateMathExpression} from './acraMathSolver';
 import {foldTurkish, stemTurkish, tokenizeRaw, TURKISH_STOPWORDS} from '../turkishNlp';
 import {
   AcraGap,
@@ -115,19 +115,19 @@ export function perceiveInput(rawInput: string): AcraPerceptionResult {
   const namedValues: Array<{name: string; value: number; rawText: string}> = [];
   let seq = 1;
 
-  // Numeric arithmetic detection (safe zero-eval parser)
+  // Numeric arithmetic detection (safe zero-eval recursive-descent parser with ×, ÷, ^, √)
   const numericMatches =
-    input.match(/(?<!\w)(\(?\s*-?\d+(?:[.,]\d+)?(?:\s*[+\-*/^]\s*\(?\s*-?\d+(?:[.,]\d+)?\)?)+\s*\)?)/g) ||
+    input.match(/(?:√\s*\(?[0-9+\-*/^.,\s]+\)?|sqrt\s*\([0-9+\-*/^.,\s]+\)|(?<!\w)\(?\s*-?\d+(?:[.,]\d+)?(?:\s*[+\-*/×÷^]\s*\(?\s*-?\d+(?:[.,]\d+)?\)?)+\s*\)?)/gi) ||
     [];
   const numericExpressions: Array<{expr: string; value: number}> = [];
   for (const m of numericMatches.slice(0, 6)) {
-    const val = evaluateSafeArithmetic(m);
+    const val = evaluateMathExpression(m);
     if (val !== null) numericExpressions.push({expr: m.trim(), value: val});
   }
 
   // Extract question/goal
   const questionSentence = sentences.find((s) =>
-    /\?|nedir|nasil|neden|nicin|kim|hangi|sonuc|cikar|olabilir|ne olur|mi$|mu$|mi\?|mu\?/i.test(foldTurkish(s)),
+    /\?|nedir|nelerdir|nasil|neden|nicin|kim|hangi|sonuc|cikar|olabilir|ne olur|ne ise yarar|fayda|yarar|zarar|mi$|mu$|mi\?|mu\?/i.test(foldTurkish(s)),
   );
   const goal = questionSentence || sentences[sentences.length - 1] || input.slice(0, 120);
 
@@ -135,7 +135,7 @@ export function perceiveInput(rawInput: string): AcraPerceptionResult {
   // The question itself is intentionally not converted into a factual proposition.
   if (questionSentence) {
     const focusMatch = cleanClause(questionSentence).match(
-      /^(.+?)\s+(?:nedir|ne demek(?:tir)?|kimdir|ne işe yarar|ne ise yarar|nasıl çalışır|nasil calisir|nasıl oluşur|nasil olusur|nasıl yapılır|nasil yapilir|neden|niçin|nicin|niye|hangi)\b/i,
+      /^(.+?)\s+(?:nedir|nelerdir|ne demek(?:tir)?|kimdir|ne işe yarar|ne ise yarar|faydaları|faydalari|yararları|yararlari|zararları|zararlari|özellikleri|ozellikleri|nasıl çalışır|nasil calisir|nasıl oluşur|nasil olusur|nasıl yapılır|nasil yapilir|neden|niçin|nicin|niye|hangi)\b/i,
     );
     if (focusMatch?.[1]) {
       const focus = normalizeEntityKey(focusMatch[1]);
@@ -145,10 +145,14 @@ export function perceiveInput(rawInput: string): AcraPerceptionResult {
 
   for (const sentence of sentences) {
     const lowerF = foldTurkish(sentence);
+    const isAspectOrFactQuestion =
+      /\b(nedir|nelerdir|ne demek|ne ise yarar|faydalari|yararlari|zararlari|ozellikleri|kimdir|nasil calisir|nasil olusur|nasil tuketilir)\b/i.test(
+        lowerF,
+      );
     const isQuestion =
-      (rawInput.includes('?') && sentence === questionSentence) ||
+      (rawInput.includes('?') && (sentence === questionSentence || isAspectOrFactQuestion)) ||
       (/^(peki|o halde|sonuc|neden|nicin|nasil|ne)\b/i.test(lowerF) && !/ise|bir .*|tum |hicbir |veya /i.test(lowerF));
-    if (isQuestion && !/ise|bir .*dir|tum |hicbir /i.test(lowerF)) {
+    if (isQuestion && (isAspectOrFactQuestion || !/ise|bir .*dir|tum |hicbir /i.test(lowerF))) {
       continue;
     }
 
@@ -182,6 +186,58 @@ export function perceiveInput(rawInput: string): AcraPerceptionResult {
           source: 'girdi',
           supportCount: 1,
           confidence: 0.94,
+          auditStatus: 'bekliyor',
+        });
+        continue;
+      }
+    }
+
+    // Pattern A0: Exclusive Universal -> "Yalnızca/Sadece A'lar B'dir" ≡ "Tüm B'ler A'dır" (reverse direction!)
+    const onlyMatch = sentence.match(
+      /^(yalnızca|yalnizca|sadece)\s+([^\s,;]+(?:\s+[^\s,;]+)?)\s+(.+)$/i,
+    );
+    if (onlyMatch && !/ise\b|durumda\b/i.test(lowerF)) {
+      const aKey = normalizeEntityKey(onlyMatch[2]);
+      const negInfo = parseNegatedPredicate(onlyMatch[3]);
+      const bKey = normalizeEntityKey(negInfo.positiveText);
+      if (aKey && bKey) {
+        entitiesSet.add(aKey);
+        entitiesSet.add(bKey);
+        rules.push({
+          id: makeAcraId('rule', seq++),
+          kind: 'taksonomi',
+          antecedent: {relation: 'is_a', object: bKey, polarity: 1},
+          consequent: {relation: 'has_property', object: aKey, polarity: negInfo.isNegated ? -1 : 1},
+          rawText: sentence,
+          source: 'girdi',
+          supportCount: 1,
+          confidence: 0.92,
+          auditStatus: 'bekliyor',
+        });
+        continue;
+      }
+    }
+
+    // Pattern A1: Particular Quantifier -> "Bazı/Kimi A'lar B'dir / değildir" (I / O proposition, NOT universal!)
+    const someMatch = sentence.match(/^(bazı|bazi|kimi)\s+([^\s,;]+)\s+(.+)$/i);
+    if (someMatch) {
+      const subjKey = normalizeEntityKey(someMatch[2]);
+      const negInfo = parseNegatedPredicate(someMatch[3]);
+      const objKey = normalizeEntityKey(negInfo.positiveText);
+      if (subjKey && objKey) {
+        entitiesSet.add(subjKey);
+        entitiesSet.add(objKey);
+        propositions.push({
+          id: makeAcraId('prop', seq++),
+          subject: subjKey,
+          relation: 'has_property',
+          object: objKey,
+          polarity: negInfo.isNegated ? -1 : 1,
+          quantifier: 'bazi',
+          rawText: sentence,
+          source: 'girdi',
+          evidenceIds: ['input-direct'],
+          confidence: 0.9,
           auditStatus: 'bekliyor',
         });
         continue;
@@ -245,12 +301,15 @@ export function perceiveInput(rawInput: string): AcraPerceptionResult {
     }
 
     // Pattern C: Conditional / Biconditional rule -> "Eğer A ise B" / "Ancak ve ancak A-ysa B" / "A olursa B"
+    // Skip quantitative % word problems like "200 gram %30 ... karıştırılırsa yeni oran..."
+    const isQuantitativeWordProblem = /%\s*\d/.test(sentence) && /(karistir|zam|indirim|fiyat|oran)/i.test(lowerF);
     const condMatch =
-      sentence.match(/^(?:eğer|eger|ancak ve ancak)\s+(.+?)\s+ise[,:\s]+(.+)$/i) ||
-      sentence.match(/^(.+?)\s+ise[,:\s]+(.+)$/i) ||
-      sentence.match(
-        /^(?:ancak ve ancak\s+)?(.+?\b[a-zA-ZçğıöşüÇĞİÖŞÜ]{2,}(?:arsa|erse|ırsa|irsa|ursa|ürse|mazsa|mezse|lıysa|liysa|luysa|lüysa|ysa|yse))[,:\s]+(.+)$/i,
-      );
+      !isQuantitativeWordProblem &&
+      (sentence.match(/^(?:eğer|eger|ancak ve ancak)\s+(.+?)\s+ise[,:\s]+(.+)$/i) ||
+        sentence.match(/^(.+?)\s+ise[,:\s]+(.+)$/i) ||
+        sentence.match(
+          /^(?:ancak ve ancak\s+)?(.+?\b[a-zA-ZçğıöşüÇĞİÖŞÜ]{2,}(?:arsa|erse|ırsa|irsa|ursa|ürse|mazsa|mezse|lıysa|liysa|luysa|lüysa|ysa|yse))[,:\s]+(.+)$/i,
+        ));
     if (condMatch) {
       const rawAnte = /\bise[,:\s]+/i.test(sentence)
         ? cleanClause(condMatch[1])
@@ -438,7 +497,8 @@ export function perceiveInput(rawInput: string): AcraPerceptionResult {
   if (
     numericExpressions.length > 0 ||
     namedValues.length > 0 ||
-    /\b(hesap|toplam|oran|oranti|ortalama|yuzde|sayi|esik|limit|kac)\b/i.test(fAll)
+    /\b(hesap|toplam|oran|oranti|ortalama|yuzde|sayi|esik|limit|kac|denklem|ebob|ekok|faktoriyel|kombinasyon|permutasyon|alan|cevre|hipotenus|hiz|yaslari|karistir|zam|indirim)\b/i.test(fAll) ||
+    /[0-9xy]\s*[=+\-*\/×÷^]\s*[0-9xy(]/.test(input)
   ) {
     detectedDomains.push('matematik');
   }

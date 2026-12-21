@@ -296,23 +296,49 @@ export function runBasliderAcra(
 
   // 8. Synthesize Final Grounded Answer
   const answerParts: string[] = [];
-  if (novelConclusions.length > 0) {
+  const formalContrib = board.specialistContributions.find(
+    (c) => c.agentId === 'acra-uzman-kanitci' && c.auditStatus !== 'reddedildi',
+  );
+  const formalHasFallacy = Boolean(formalContrib?.summary.includes('Mantık Hatası'));
+  if (novelConclusions.length > 0 && !formalHasFallacy) {
     const usedMem = novelConclusions.some((n) => n.usedSemanticMemory);
     answerParts.push(
       `Bağımsız akıl yürütme sonucu (${novelConclusions.length} yeni bulgu${usedMem ? ' · doğrulanmış bellekten yararlanıldı' : ''}): ${novelConclusions.map((n) => n.conclusionText).join(' ')}`,
     );
   }
-  if (perception.numericExpressions.length > 0) {
+  if (formalContrib) {
+    answerParts.push(formalContrib.summary);
+  }
+  const cspContrib = board.specialistContributions.find(
+    (c) => c.agentId === 'acra-uzman-siralayici' && c.auditStatus !== 'reddedildi',
+  );
+  if (cspContrib) {
+    answerParts.push(cspContrib.summary);
+  }
+  const hesapContrib = board.specialistContributions.find(
+    (c) => c.agentId === 'acra-uzman-hesapci' && c.auditStatus !== 'reddedildi',
+  );
+  if (hesapContrib) {
+    answerParts.push(hesapContrib.findings.slice(0, 5).join('\n'));
+  } else if (perception.numericExpressions.length > 0) {
     answerParts.push(
       `Kesin sayısal hesap: ${perception.numericExpressions.map((n) => `${n.expr} = ${n.value}`).join(', ')}.`,
     );
   }
-  const mathContrib = board.specialistContributions.find(
-    (c) =>
-      c.agentId === 'acra-uzman-matematik' &&
-      c.auditStatus !== 'reddedildi' &&
-      c.findings.some((f) => /Orantı|Yüzde|İstatistik|Lineer denklem/.test(f)),
+  const zincirContrib = board.specialistContributions.find(
+    (c) => c.agentId === 'acra-uzman-zincirci' && c.auditStatus !== 'reddedildi',
   );
+  if (zincirContrib && zincirContrib.findings.length > 0) {
+    answerParts.push(zincirContrib.findings.slice(0, 2).join('\n'));
+  }
+  const mathContrib =
+    !hesapContrib &&
+    board.specialistContributions.find(
+      (c) =>
+        c.agentId === 'acra-uzman-matematik' &&
+        c.auditStatus !== 'reddedildi' &&
+        c.findings.some((f) => /Orantı|Yüzde|İstatistik|Lineer denklem/.test(f)),
+    );
   if (mathContrib) {
     answerParts.push(mathContrib.summary);
   }
@@ -328,14 +354,14 @@ export function runBasliderAcra(
   const highLogicContrib = board.specialistContributions.find(
     (c) => c.agentId === 'acra-uzman-yuksek-mantik' && c.auditStatus !== 'reddedildi',
   );
-  if (highLogicContrib && novelConclusions.length === 0) {
+  if (highLogicContrib && novelConclusions.length === 0 && !formalContrib && !cspContrib) {
     const highLines = highLogicContrib.findings.slice(0, 2);
     if (highLines.length > 0) {
       answerParts.push(highLines.join('\n'));
     }
   }
   const winningHyp = hypotheses.find((h) => h.status === 'desteklendi');
-  if (winningHyp && novelConclusions.every((n) => n.mode !== 'tumdengelim')) {
+  if (winningHyp && novelConclusions.every((n) => n.mode !== 'tumdengelim') && !hesapContrib && !formalContrib && !cspContrib) {
     answerParts.push(`En güçlü hipotez (%${winningHyp.plausibilityScore}): ${winningHyp.statement} (${winningHyp.testSummary})`);
   }
   if (answerParts.length === 0 && board.specialistContributions.length > 0) {

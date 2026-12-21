@@ -1,0 +1,465 @@
+{
+  "benchmark": "Koza Agent Intelligence Benchmark",
+  "benchmarkVersion": "1.2.0",
+  "evaluatedAt": "2026-12-21T14:15:17.035Z",
+  "executionMode": "Mevcut deterministik uzman motorlarının gerçek fonksiyon çağrıları; harici LLM çağrısı yapılmaz.",
+  "scoreDefinition": "Ajan puanı, kendi uzmanlık alanındaki sabit beklenen çıktılı testlerde geçen vaka yüzdesidir. IQ veya genel zekâ ölçümü değildir.",
+  "totalAgents": 12,
+  "totalCases": 42,
+  "passedCases": 42,
+  "failedCases": 0,
+  "overallPassRatePercent": 100,
+  "durationMs": 114,
+  "agents": [
+    {
+      "agentId": "baslider-core",
+      "name": "Başlider",
+      "version": "Core 1.0",
+      "domain": "Üst düzey planlama ve bilişsel yürütme",
+      "totalCases": 4,
+      "passedCases": 4,
+      "failedCases": 0,
+      "scorePercent": 100,
+      "durationMs": 60,
+      "cases": [
+        {
+          "id": "BL-01",
+          "name": "Çok adımlı nedensel zincir",
+          "passed": true,
+          "detail": "İki aşamalı nedensel zincirden gıda fiyatı sonucu çıkarıldı; denetim=true",
+          "durationMs": 42
+        },
+        {
+          "id": "BL-02",
+          "name": "Abdüksiyon ve alternatif hipotez",
+          "passed": true,
+          "detail": "Abdüksiyon=true, hipotez=2, yeniden planlama=1",
+          "durationMs": 11
+        },
+        {
+          "id": "BL-03",
+          "name": "Çelişkiyi fark etme ve belleği koruma",
+          "passed": true,
+          "detail": "Denetim=false, engellenen iddia=4, çelişki=4",
+          "durationMs": 6
+        },
+        {
+          "id": "BL-04",
+          "name": "İki koşullu kuralı yeni bir üst kurala zincirleme",
+          "passed": true,
+          "detail": "A→B→C zincirinden yeni A→C kuralı üretildi=true, yeni çıkarım=1",
+          "durationMs": 1
+        }
+      ]
+    },
+    {
+      "agentId": "acra-ajan-kapici",
+      "name": "Mizan-G",
+      "version": "v6.1",
+      "domain": "Zorunlu Çıkış Kapısı Denetçisi",
+      "totalCases": 4,
+      "passedCases": 4,
+      "failedCases": 0,
+      "scorePercent": 100,
+      "durationMs": 9,
+      "cases": [
+        {
+          "id": "MI-01",
+          "name": "Kuş sorusuna konu dışı kaynak sızıntısını engelleme",
+          "passed": true,
+          "detail": "Reddedilen parça=2, konu dışı içerik kaldı=false",
+          "durationMs": 3
+        },
+        {
+          "id": "MI-02",
+          "name": "Çelişkili kanıtı nihai cevap kapısında işaretleme",
+          "passed": true,
+          "detail": "Denetim çelişki=4, Mizan-G iç tutarlılık kapısı geçti=false",
+          "durationMs": 3
+        },
+        {
+          "id": "MI-03",
+          "name": "Kısmi kelime benzerliğini konu eşleşmesi saymama",
+          "passed": true,
+          "detail": "Elmas satırı reddedildi=true, reddedilen parça=1",
+          "durationMs": 2
+        },
+        {
+          "id": "MI-04",
+          "name": "Türkçe hâl eki taşıyan konu adını doğru eşleştirme",
+          "passed": true,
+          "detail": "Elmanın → Elma kavram eşleşmesi=true, reddedilen parça=0",
+          "durationMs": 1
+        }
+      ]
+    },
+    {
+      "agentId": "acra-uzman-taramaci",
+      "name": "Taramacı",
+      "version": "v5.6",
+      "domain": "Anlık Sözcük Tarama & Yetkili Dağıtımı",
+      "totalCases": 3,
+      "passedCases": 3,
+      "failedCases": 0,
+      "scorePercent": 100,
+      "durationMs": 6,
+      "cases": [
+        {
+          "id": "TR-01",
+          "name": "Kavramı doğru uzman birime yönlendirme",
+          "passed": true,
+          "detail": "Python→Piton=true, token=9, rota=algoritması→acra-uzman-python, bilgisi→acra-uzman-anlam, python→acra-uzman-python, yapısı→acra-uzman-anlam, veri→acra-uzman-anlam, hece→acra-uzman-dilbilgisi",
+          "durationMs": 6
+        },
+        {
+          "id": "TR-02",
+          "name": "Tekrarları ayıklama ve sınıflandırma",
+          "passed": true,
+          "detail": "Ham token=7, benzersiz=5, kuş frekansı=3",
+          "durationMs": 0
+        },
+        {
+          "id": "TR-03",
+          "name": "Durdurma sözcüklerini uzman rotasına sokmama",
+          "passed": true,
+          "detail": "Rota sayısı=5, yanlış yönlendirilen bağlaç/durdurma sözcüğü=",
+          "durationMs": 0
+        }
+      ]
+    },
+    {
+      "agentId": "acra-uzman-sentez",
+      "name": "Derinöz",
+      "version": "v5.6",
+      "domain": "Anlam Sentezi & Net Yanıt",
+      "totalCases": 5,
+      "passedCases": 5,
+      "failedCases": 0,
+      "scorePercent": 100,
+      "durationMs": 9,
+      "cases": [
+        {
+          "id": "DE-01",
+          "name": "Konu dışı kaynak gürültüsünü eleme",
+          "passed": true,
+          "detail": "İlgili olgu=1, konu dışı bilgi=false, tanım=Elma gülgiller familyasından yenilebilir bir meyvedir.",
+          "durationMs": 3
+        },
+        {
+          "id": "DE-02",
+          "name": "Birden fazla doğrulanmış olguyu cevapta birleştirme",
+          "passed": true,
+          "detail": "İlgili olgu=2, ek bilgi=1",
+          "durationMs": 3
+        },
+        {
+          "id": "DE-03",
+          "name": "Kanıtı onaylanmamış kaynağı yanıta almama",
+          "passed": true,
+          "detail": "Kullanılan olgu=0, onaysız bilgi sızdı=false",
+          "durationMs": 1
+        },
+        {
+          "id": "DE-04",
+          "name": "Türkçe hâl eki taşıyan konu adını tanıma",
+          "passed": true,
+          "detail": "Hâl ekli kavram eşleşti=true, ilgili olgu=1",
+          "durationMs": 2
+        },
+        {
+          "id": "DE-05",
+          "name": "Konu etiketi yanlış verilmiş kaynağı sentezden çıkarma",
+          "passed": true,
+          "detail": "Yanlış etiketli kaynak sızdı=false, ilgili olgu=0",
+          "durationMs": 0
+        }
+      ]
+    },
+    {
+      "agentId": "acra-uzman-yuksek-mantik",
+      "name": "Kıraç",
+      "version": "v5.4",
+      "domain": "Üst Düzey Mantık & Karşı-Örnek",
+      "totalCases": 3,
+      "passedCases": 3,
+      "failedCases": 0,
+      "scorePercent": 100,
+      "durationMs": 1,
+      "cases": [
+        {
+          "id": "KR-01",
+          "name": "Tek yönlü koşulun tersini yanlışlamama",
+          "passed": true,
+          "detail": "Tek yönlü P→Q için ters çıkarım uyarısı=true",
+          "durationMs": 0
+        },
+        {
+          "id": "KR-02",
+          "name": "Birbiriyle bağlanmayan koşul zincirini yakalama",
+          "passed": true,
+          "detail": "Eksik köprü teşhisi=true",
+          "durationMs": 1
+        },
+        {
+          "id": "KR-03",
+          "name": "Geçerli koşul zincirinde eksik köprü uyarısı vermeme",
+          "passed": true,
+          "detail": "Geçerli A→B→C zincirinde yanlış boşluk uyarısı=false",
+          "durationMs": 0
+        }
+      ]
+    },
+    {
+      "agentId": "acra-uzman-mantik",
+      "name": "Pusula",
+      "version": "v5.2",
+      "domain": "Kıyas, Tersleme & Gizli Öncül",
+      "totalCases": 3,
+      "passedCases": 3,
+      "failedCases": 0,
+      "scorePercent": 100,
+      "durationMs": 4,
+      "cases": [
+        {
+          "id": "PU-01",
+          "name": "Doğrudan çelişen önermeleri bulma",
+          "passed": true,
+          "detail": "Tespit edilen karşıt önerme çifti=2",
+          "durationMs": 1
+        },
+        {
+          "id": "PU-02",
+          "name": "Eksik minör öncülü teşhis etme",
+          "passed": true,
+          "detail": "Gizli öncül uyarısı üretildi=true",
+          "durationMs": 2
+        },
+        {
+          "id": "PU-03",
+          "name": "İlişkisiz pozitif önermeleri yanlış çelişki saymama",
+          "passed": true,
+          "detail": "Yanlış pozitif çelişki çifti=0",
+          "durationMs": 1
+        }
+      ]
+    },
+    {
+      "agentId": "acra-uzman-cumle",
+      "name": "Sözüm",
+      "version": "v5.6",
+      "domain": "Özdeşlik & Akıcı Özne-Yüklem İnşası",
+      "totalCases": 3,
+      "passedCases": 3,
+      "failedCases": 0,
+      "scorePercent": 100,
+      "durationMs": 12,
+      "cases": [
+        {
+          "id": "SO-01",
+          "name": "Eş anlam ve zıt anlam ayrımı",
+          "passed": true,
+          "detail": "büyük↔iri=es_anlamli, sıcak↔soğuk=zit_anlamli",
+          "durationMs": 1
+        },
+        {
+          "id": "SO-02",
+          "name": "Kaynaklı ve tam Türkçe cümle üretme",
+          "passed": true,
+          "detail": "Üretilen cümle=3, kaynaklı cümle korundu=true",
+          "durationMs": 11
+        },
+        {
+          "id": "SO-03",
+          "name": "Ortak kökü eş anlamlılıkla karıştırmama",
+          "passed": true,
+          "detail": "İlişki=ayni_kok, eş anlamlı sayıldı=false",
+          "durationMs": 0
+        }
+      ]
+    },
+    {
+      "agentId": "acra-uzman-anlam",
+      "name": "Özlem",
+      "version": "v5.1",
+      "domain": "Semantik Bağlam & İlişki Çıkarımı",
+      "totalCases": 5,
+      "passedCases": 5,
+      "failedCases": 0,
+      "scorePercent": 100,
+      "durationMs": 4,
+      "cases": [
+        {
+          "id": "OZ-01",
+          "name": "Doğrulanmış kavram bilgisini bellekten çağırma",
+          "passed": true,
+          "detail": "Onaylı Elma olgusu çağrıldı=true, algılanan varlıklar=elma, bulgular=Semantik Bellekten 1 ilgili doğrulanmış bağ çağrıldı: Elma gülgiller familyasından yenilebilir bir meyvedir. / Anlam haritası: 0 önerme, 0 kural, 2 odak kavramı.",
+          "durationMs": 2
+        },
+        {
+          "id": "OZ-02",
+          "name": "Anlamsal eşleşme önerisi oluşturma",
+          "passed": true,
+          "detail": "Üretilen anlamsal önerme sayısı=1",
+          "durationMs": 0
+        },
+        {
+          "id": "OZ-03",
+          "name": "Ajanın belleği doğru kavram odağıyla sorgulama",
+          "passed": true,
+          "detail": "Doğru konu etiketi verildiğinde bellek çağrısı=true",
+          "durationMs": 1
+        },
+        {
+          "id": "OZ-04",
+          "name": "Benzer yazımlı farklı kavramın belleğe sızmaması",
+          "passed": true,
+          "detail": "Elmas bilgisi Elma sorusuna taşındı=false, odak=elma",
+          "durationMs": 0
+        },
+        {
+          "id": "OZ-05",
+          "name": "Yanlış etiketli kaynağı semantik belleğe almama",
+          "passed": true,
+          "detail": "Yanlış etiketli bilgi semantik bağ olarak çağrıldı=false",
+          "durationMs": 1
+        }
+      ]
+    },
+    {
+      "agentId": "acra-uzman-matematik",
+      "name": "Sayman",
+      "version": "v5.3",
+      "domain": "Sıfır-Eval Matematik & Denklem",
+      "totalCases": 3,
+      "passedCases": 3,
+      "failedCases": 0,
+      "scorePercent": 100,
+      "durationMs": 3,
+      "cases": [
+        {
+          "id": "SA-01",
+          "name": "Yüzde artışını hesaplama",
+          "passed": true,
+          "detail": "Yüzde hesabı: 120 değerinin %25'i = 30 → yeni değer 150.",
+          "durationMs": 1
+        },
+        {
+          "id": "SA-02",
+          "name": "Birinci dereceden denklemi çözme",
+          "passed": true,
+          "detail": "Lineer denklem çözümü: 2x + 3 = 11 ⇒ (11 - (3)) / 2 ⇒ x = 4",
+          "durationMs": 2
+        },
+        {
+          "id": "SA-03",
+          "name": "Yüzde indirimini yeni değere uygulama",
+          "passed": true,
+          "detail": "Yüzde hesabı: 120 değerinin %25'i = 30 → yeni değer 90.",
+          "durationMs": 0
+        }
+      ]
+    },
+    {
+      "agentId": "acra-uzman-strateji",
+      "name": "Kalkan",
+      "version": "v5.0",
+      "domain": "Sistem Tanısı & Risk Önleme",
+      "totalCases": 3,
+      "passedCases": 3,
+      "failedCases": 0,
+      "scorePercent": 100,
+      "durationMs": 2,
+      "cases": [
+        {
+          "id": "KA-01",
+          "name": "Çok katmanlı altyapı arızası teşhisi",
+          "passed": true,
+          "detail": "Bellek=true, depolama=true, altyapı=true",
+          "durationMs": 1
+        },
+        {
+          "id": "KA-02",
+          "name": "Belirtiye göre önceliklendirme",
+          "passed": true,
+          "detail": "1. Öncelik (Bellek Katmanı): Heap/cache büyümesi ve bellek sızıntısı profili izlenmeli.",
+          "durationMs": 0
+        },
+        {
+          "id": "KA-03",
+          "name": "Tek belirtiyi ilgisiz arıza katmanlarına yaymama",
+          "passed": true,
+          "detail": "Yalnızca bellek katmanı tanımlandı=true",
+          "durationMs": 1
+        }
+      ]
+    },
+    {
+      "agentId": "acra-uzman-dilbilgisi",
+      "name": "Harf",
+      "version": "v5.1",
+      "domain": "Morfoloji, Ses & Öge Çözümleme",
+      "totalCases": 3,
+      "passedCases": 3,
+      "failedCases": 0,
+      "scorePercent": 100,
+      "durationMs": 0,
+      "cases": [
+        {
+          "id": "HA-01",
+          "name": "Türkçe heceleme",
+          "passed": true,
+          "detail": "kalem → ka-lem",
+          "durationMs": 0
+        },
+        {
+          "id": "HA-02",
+          "name": "Yaygın yazım yanlışlarını yakalama",
+          "passed": true,
+          "detail": "Yazım uyarıları=Tamamlanmış cümlenin sonuna uygun noktalama işareti (. ! ?) eklenmelidir. | Yazım uyarısı: \"her şey\", \"bir şey\", \"yalnız\", \"herkes\" biçiminde yazılır.",
+          "durationMs": 0
+        },
+        {
+          "id": "HA-03",
+          "name": "Çok heceli Türkçe sözcüğün doğru bölünmesi",
+          "passed": true,
+          "detail": "öğretmen → öğ-ret-men",
+          "durationMs": 0
+        }
+      ]
+    },
+    {
+      "agentId": "acra-uzman-python",
+      "name": "Piton",
+      "version": "v5.2",
+      "domain": "Kod Sentezi & Statik Güvenlik",
+      "totalCases": 3,
+      "passedCases": 3,
+      "failedCases": 0,
+      "scorePercent": 100,
+      "durationMs": 3,
+      "cases": [
+        {
+          "id": "PI-01",
+          "name": "Kod içindeki güvenlik risklerini bulma",
+          "passed": true,
+          "detail": "Mod=code_audit, aşama=5, bulgular=3 → Kritik güvenlik: eval()/exec() kullanımı uzaktan kod enjeksiyon riski doğurur. Kritik güvenlik: subprocess içinde shell=True komut enjeksiyonuna açıktır. Sonsuz döngü riski: \"while True:\" bloğunda break/return çıkış koşulu tespit edilmedi.",
+          "durationMs": 2
+        },
+        {
+          "id": "PI-02",
+          "name": "İç içe döngü karmaşıklığı ve test üretimi",
+          "passed": true,
+          "detail": "Karmaşıklık=O(n^2) veya üzeri (iç içe döngü tespit edildi), aşama=5, test=def test_pairs_temel():",
+          "durationMs": 1
+        },
+        {
+          "id": "PI-03",
+          "name": "Pickle ve f-string SQL enjeksiyon risklerini bulma",
+          "passed": true,
+          "detail": "Pickle uyarısı=true, SQL uyarısı=true, bulgular=Güvenlik uyarısı: Güvenilmeyen veride pickle kullanımı tehlikelidir. Kritik güvenlik: SQL sorgusunda f-string enjeksiyon riski var; parametreli sorgu kullanın.",
+          "durationMs": 0
+        }
+      ]
+    }
+  ]
+}

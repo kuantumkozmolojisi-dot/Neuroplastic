@@ -96,8 +96,12 @@ function makeSourceId(prefix: string, seed: string): string {
 async function fetchWithTimeout(url: string, timeoutMs = 4200): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const headers: Record<string, string> = {Accept: 'application/json'};
+  if (typeof window === 'undefined') {
+    headers['User-Agent'] = 'KozaACRA/5.0 (https://github.com/kuantumkozmolojisi-dot/Neuroplastic; deterministic-research-bot)';
+  }
   try {
-    return await fetch(url, {signal: controller.signal});
+    return await fetch(url, {signal: controller.signal, headers});
   } finally {
     clearTimeout(timer);
   }

@@ -12,6 +12,14 @@ import {
 import {ACRA_AGENT_PROFILES} from './acraAgentRegistry';
 import {runMandatoryAnswerGatekeeper} from './acraGatekeeper';
 import {
+  analyzeKnowledgeAspectGap,
+  classifyQuestionAspectAndTopic,
+  factMatchesAspect,
+  getAspectLabel,
+  KnowledgeAspect,
+} from './acraAspectPlanner';
+import {hasTurkishAnaphoraToTopic} from './acraCausalGraph';
+import {
   AcraIgnoranceReport,
   AcraInferenceRecord,
   AcraLiveProgress,
@@ -60,44 +68,21 @@ export function appendAuditedReasoning(
 }
 
 /**
- * Extracts clean topic subject from questions like "Elma nedir?", "Kuantum dolanıklık nasıl çalışır?", etc.
+ * Extracts clean topic subject + question aspect from questions like
+ * "Elma nedir?" (tanim), "Elma ne işe yarar?" / "Elmanın faydaları nelerdir?" (fayda_islev), etc.
  */
 export function extractTargetTopicFromInput(rawInput: string): {
   topic: string;
   conceptKey: string;
   isDefinitionalOrExploratory: boolean;
+  aspect: KnowledgeAspect;
 } {
-  const cleaned = rawInput.trim().replace(/[?!.]+$/g, '').trim();
-  const f = foldTurkish(cleaned);
-
-  const defMatch = cleaned.match(
-    /^(.+?)\s+(?:nedir|ne demek|ne demektir|kimdir|nasıl çalışır|nasil calisir|ne işe yarar|ne ise yarar|hakkında bilgi ver|hakkinda bilgi ver|hakkında|hakkinda|nasıl oluşur|nasil olusur)$/i,
-  );
-  if (defMatch && defMatch[1].trim().length >= 2) {
-    const topic = defMatch[1].trim();
-    return {
-      topic,
-      conceptKey: normalizeEntityKey(topic),
-      isDefinitionalOrExploratory: true,
-    };
-  }
-
-  const words = tokenizeRaw(cleaned).filter((w) => !TURKISH_STOPWORDS.has(foldTurkish(w)));
-  const isSingleBareTerm = words.length === 1 && !/\d/.test(words[0]);
-  const isDiagnosticOrAnalyticalPrompt =
-    /\b(ne olmus olabilir|neden olmus|kac |kaç |hesapla|kodu yaz|python|dil bilgisi|analiz et|bulun)\b/i.test(
-      f,
-    );
-  const isQuestionOnly =
-    rawInput.includes('?') &&
-    !isDiagnosticOrAnalyticalPrompt &&
-    !/\b(tum|butun|her|hicbir|ise|olursa|artarsa|veya)\b/i.test(f);
-
-  const topic = words.slice(0, 3).join(' ') || cleaned;
+  const res = classifyQuestionAspectAndTopic(rawInput);
   return {
-    topic,
-    conceptKey: normalizeEntityKey(topic),
-    isDefinitionalOrExploratory: isSingleBareTerm || isQuestionOnly,
+    topic: res.topic,
+    conceptKey: res.conceptKey,
+    isDefinitionalOrExploratory: res.isExploratoryQuestion,
+    aspect: res.aspect,
   };
 }
 
@@ -161,60 +146,57 @@ export function classifyKnowledgeCategory(text: string): {
 }
 
 /**
- * Step 1: Checks whether Başlider & Specialists actually know the concept in Verified Semantic Memory.
- * If NOT, produces an honest "Bunu bilmiyorum" + "Neden bilmiyorum?" diagnosis naming the needy agent!
+ * Step 1: Checks whether Başlider & Specialists actually know the requested ASPECT of the concept
+ * in Verified Semantic Memory (powered by Sorgulayıcı v1.0).
+ * Knowing "Elma bir meyvedir" (definition) does NOT satisfy "Elma ne işe yarar?" (benefit/function).
  */
 export function detectKnowledgeGap(
   rawInput: string,
   memory: AcraMemoryState,
 ): AcraIgnoranceReport | null {
-  const {topic, conceptKey, isDefinitionalOrExploratory} = extractTargetTopicFromInput(rawInput);
-  if (!isDefinitionalOrExploratory || !conceptKey || conceptKey.length < 2) {
+  const aspectCheck = analyzeKnowledgeAspectGap(rawInput, memory);
+  if (!aspectCheck.isExploratoryQuestion || !aspectCheck.conceptKey || aspectCheck.conceptKey.length < 2) {
     return null;
   }
 
-  // Check if a numeric/arithmetic/ratio answer or multi-premise observation problem already drives reasoning locally
+  // Skip external research if input itself drives local math, formal logic, CSP, or multi-premise deduction
   const quickPercept = perceiveInput(rawInput);
   if (
     quickPercept.numericExpressions.length > 0 ||
     quickPercept.rules.length > 0 ||
-    quickPercept.propositions.length >= 2
+    quickPercept.propositions.length >= 2 ||
+    /(\|-|⊢|⊨|≡|∧|∨|¬|=>|<=>|dogrucu|yalanci|ebob|ekok|faktoriyel|kombinasyon|permutasyon|denklem|x²|x\^2)/i.test(
+      rawInput,
+    )
   ) {
     return null;
   }
 
-  const topicTag = `topic:${conceptKey}`;
-  // Check Verified Semantic Memory for direct facts or rules matching this topic
-  const matchingFacts = memory.semantic.facts.filter(
-    (f) =>
-      f.auditStatus === 'onaylandi' &&
-      (f.subject === conceptKey ||
-        f.object === conceptKey ||
-        f.evidenceIds.includes(topicTag) ||
-        foldTurkish(f.rawText).includes(conceptKey)),
-  );
-  const matchingRules = memory.semantic.rules.filter(
-    (r) =>
-      r.auditStatus === 'onaylandi' &&
-      (foldTurkish(r.antecedent.object).includes(conceptKey) ||
-        foldTurkish(r.rawText).includes(conceptKey)),
-  );
-
-  if (matchingFacts.length > 0 || matchingRules.length > 0) {
+  if (aspectCheck.hasAspectCoverageInMemory) {
     return null;
   }
 
   const targetOwner = classifyKnowledgeCategory(rawInput);
+  const whyUnknown = aspectCheck.hasTopicInMemory
+    ? [
+        `Semantik bellekte "${aspectCheck.topic}" kavramına ait ${aspectCheck.matchingTopicFacts.length} genel olgu var, ancak "${aspectCheck.aspectLabel}" yönüne ait 0 doğrulanmış kanıt bulundu.`,
+        `Tanımı biliyor olmak "${aspectCheck.aspectLabel}" sorusunu yanıtlamak için yeterli değildir; bu eksik yön ayrı olarak araştırılacak.`,
+        `Sorgulayıcı hedefli sorguları (${aspectCheck.suggestedSearchQueries.join(', ')}) planladı ve veriler "${targetOwner.agentName}" birimine teslim edilecek.`,
+      ]
+    : [
+        `Semantik bellekte "${aspectCheck.topic}" kavramına ait 0 doğrulanmış olgu ve 0 kural bulunuyor.`,
+        `Sorumlu birim (${targetOwner.agentName}) henüz bu konuda kaynaklı veri paketi almadı.`,
+        `Tahmin yürütmek yerine hızlı otonom web araştırması, Taramacı kelime listeleme, Depo dağıtımı ve Çift Doğrulama başlatılıyor.`,
+      ];
+
   return {
     isUnknown: true,
-    targetTopic: topic,
-    targetConceptKey: conceptKey,
-    honestStatement: `Ben bunu bilmiyorum, bunu öğrenmeliyim: "${topic}" hakkında yanıt verebilmem için doğrulanmış bilgim yok.`,
-    whyUnknown: [
-      `Semantik bellekte "${topic}" kavramına ait 0 doğrulanmış olgu ve 0 kural bulunuyor.`,
-      `Sorumlu birim (${targetOwner.agentName}) henüz bu konuda kaynaklı veri paketi almadı.`,
-      `Tahmin yürütmek yerine hızlı otonom web araştırması, Taramacı kelime listeleme, Depo dağıtımı ve Çift Doğrulama başlatılıyor.`,
-    ],
+    targetTopic: aspectCheck.topic,
+    targetConceptKey: aspectCheck.conceptKey,
+    honestStatement:
+      aspectCheck.honestGapMessage ||
+      `Ben bunu bilmiyorum, bunu öğrenmeliyim: "${aspectCheck.topic}" (${aspectCheck.aspectLabel}) hakkında doğrulanmış bilgim yok.`,
+    whyUnknown,
     missingForAgentId: targetOwner.agentId,
     missingForAgentName: targetOwner.agentName,
   };
@@ -242,22 +224,37 @@ export function runDepotIntakeRouter(
     const rawSentences = protectedExcerpt
       .split(/(?<=[.!?])\s+|\n+/)
       .map((s) => s.replace(/§DOT§/g, '.').trim())
-      .filter((s) => {
-        if (s.length < 18 || s.length > 360) return false;
+      .map((s) => {
+        if (s.length < 18 || s.length > 360) return '';
         const f = foldTurkish(s);
-        if (/baslikli akademik calisma|may refer to|anlam ayrimi/i.test(f)) return false;
+        if (/baslikli akademik calisma|may refer to|anlam ayrimi/i.test(f)) return '';
         // Drop bare verbless parenthetical titles like "Ayva (Cydonia oblonga)." before storing
+        // Keep & cleanly repair real Wikipedia nominal leads like "Elma ... bir meyve türü."
         const qCheck = evaluateTurkishSentenceQuality(s, topic);
-        if (qCheck.isFragment && !qCheck.repairedSentence) return false;
-        return true;
+        if (!qCheck.isValid) {
+          if (qCheck.repairedSentence) return qCheck.repairedSentence;
+          return '';
+        }
+        return s;
       })
+      .filter((s) => s.length >= 18)
       .slice(0, 5);
 
-    for (const sent of rawSentences) {
+    for (let sIdx = 0; sIdx < rawSentences.length; sIdx++) {
+      const sent = rawSentences[sIdx];
+      const prevSent = sIdx > 0 ? rawSentences[sIdx - 1] : undefined;
       const target = classifyKnowledgeCategory(sent);
       const perc = perceiveInput(sent);
 
       const topicTag = `topic:${conceptKey || normalizeEntityKey(src.title)}`;
+      const matchedAspectTags: string[] = [];
+      for (const asp of ['tanim', 'fayda_islev', 'nasil_calisir', 'ozellik', 'kullanim', 'zarar_risk', 'tarihce_koken', 'sayisal_veri'] as KnowledgeAspect[]) {
+        if (factMatchesAspect(sent, asp)) matchedAspectTags.push(`aspect:${asp}`);
+      }
+      if (hasTurkishAnaphoraToTopic(sent, prevSent) && !textMentionsConcept(sent, topic)) {
+        matchedAspectTags.push('anaphora:topic');
+      }
+
       const extractedProps: AcraProposition[] = perc.propositions
         .filter((p) => {
           // Keep full contradiction-detection triples, but replace broken chopped rawText with full sentence
@@ -269,7 +266,7 @@ export function runDepotIntakeRouter(
             ...p,
             rawText: pVerdict.isValid ? p.rawText : sent,
             id: makePipeId(`dprop-${seq}`, idx),
-            evidenceIds: [`src:${src.id}`, src.url, topicTag],
+            evidenceIds: [`src:${src.id}`, src.url, topicTag, ...matchedAspectTags],
             confidence: Number(Math.min(0.95, Math.max(0.65, src.credibilityScore / 100)).toFixed(2)),
           };
         });
@@ -285,7 +282,7 @@ export function runDepotIntakeRouter(
           quantifier: 'tekil',
           rawText: sent,
           source: 'girdi',
-          evidenceIds: [`src:${src.id}`, src.url, topicTag],
+          evidenceIds: [`src:${src.id}`, src.url, topicTag, ...matchedAspectTags],
           confidence: Number(Math.min(0.94, Math.max(0.68, src.credibilityScore / 100)).toFixed(2)),
           auditStatus: 'bekliyor',
         });
@@ -487,6 +484,13 @@ export function verifyDepotDispatchesAndDeliver(
 async function defaultLiveWebSearch(
   query: string,
 ): Promise<{sources: WebSourceRecord[]; errors: string[]}> {
+  const hasSubstantiveSource = (sources: WebSourceRecord[]): boolean =>
+    sources.some(
+      (s) =>
+        s.adapter === 'wikipedia_tr' ||
+        ((s.excerpt || '').length >= 80 && !/baslikli akademik calisma/i.test(foldTurkish(s.excerpt || ''))),
+    );
+
   // 1. Try direct browser CORS-friendly adapters (Wikipedia TR/EN, OpenAlex, Crossref)
   const direct = await runMultiSourceWebSearch(query, [
     'wikipedia_tr',
@@ -494,7 +498,16 @@ async function defaultLiveWebSearch(
     'crossref',
     'wikipedia_en',
   ]);
-  if (direct.sources.length > 0) return direct;
+  if (hasSubstantiveSource(direct.sources)) return direct;
+
+  // Brief retry on Wikipedia TR/EN to smooth over transient 429s/timeouts
+  await new Promise((resolve) => setTimeout(resolve, 650));
+  const retry = await runMultiSourceWebSearch(query, ['wikipedia_tr', 'wikipedia_en']);
+  if (hasSubstantiveSource(retry.sources)) {
+    const seen = new Set(retry.sources.map((s) => s.url));
+    const merged = [...retry.sources, ...direct.sources.filter((s) => !seen.has(s.url))];
+    return {sources: merged, errors: [...direct.errors, ...retry.errors]};
+  }
 
   // 2. Fallback through Express backend proxy (/api/agent/search) if running in browser
   if (typeof window !== 'undefined' && typeof fetch === 'function') {
@@ -510,7 +523,9 @@ async function defaultLiveWebSearch(
       // ignore fallback errors
     }
   }
-  return direct;
+  const seen = new Set(direct.sources.map((s) => s.url));
+  const merged = [...direct.sources, ...retry.sources.filter((s) => !seen.has(s.url))];
+  return {sources: merged, errors: [...direct.errors, ...retry.errors]};
 }
 
 /**
@@ -541,7 +556,8 @@ export async function runAutonomousKnowledgePipeline(
     }
   };
 
-  const {topic, conceptKey} = extractTargetTopicFromInput(rawInput);
+  const {topic, conceptKey, aspect} = extractTargetTopicFromInput(rawInput);
+  const aspectInfo = analyzeKnowledgeAspectGap(rawInput, prevMemory);
   const ignoranceReport = detectKnowledgeGap(rawInput, prevMemory);
 
   // Immediately surface honest ignorance ("Ben bunu bilmiyorum, bunu öğrenmeliyim") BEFORE running web fetches!
@@ -559,8 +575,8 @@ export async function runAutonomousKnowledgePipeline(
           status: 'uyari',
         },
         {
-          title: `"${topic}" İçin Hızlı Web Araştırması Başlatıldı`,
-          detail: 'Vikipedi TR/EN ve bilimsel kaynaklar eşzamanlı taranıyor...',
+          title: `"${topic}" (${getAspectLabel(aspect)}) İçin Hızlı Web Araştırması Başlatıldı`,
+          detail: `Hedefli sorgular: ${aspectInfo.suggestedSearchQueries.join(' · ')}`,
           status: 'calisiyor',
         },
       ],
@@ -594,7 +610,7 @@ export async function runAutonomousKnowledgePipeline(
       (f) =>
         f.auditStatus === 'onaylandi' &&
         (f.subject === conceptKey || f.evidenceIds.includes(topicTag)) &&
-        textMentionsConcept(f.rawText, topic),
+        (textMentionsConcept(f.rawText, topic) || f.evidenceIds.includes('anaphora:topic')),
     );
     const localWordMap =
       matchedSemantic.length > 0
@@ -614,6 +630,7 @@ export async function runAutonomousKnowledgePipeline(
             rules: prevMemory.semantic.rules,
             memory: prevMemory,
             rapidWords: localWordMap || undefined,
+            aspect,
           })
         : null;
     const draftSynthesized = appendAuditedReasoning(
@@ -708,12 +725,33 @@ export async function runAutonomousKnowledgePipeline(
   }
 
   const searchFn = options?.searchExecutor || defaultLiveWebSearch;
-  const fetchedSearchResult = await searchFn(topic);
+  const collectedRawSources: WebSourceRecord[] = [];
+  const collectedErrors: string[] = [];
+  const seenUrls = new Set<string>();
+
+  // Aspect-targeted multi-query search: e.g., for "Elma ne işe yarar?", search "Elma faydaları" AND "Elma"
+  for (const q of aspectInfo.suggestedSearchQueries) {
+    const res = await searchFn(q);
+    collectedErrors.push(...res.errors);
+    for (const s of res.sources) {
+      if (!seenUrls.has(s.url)) {
+        seenUrls.add(s.url);
+        collectedRawSources.push(s);
+      }
+    }
+    if (
+      aspect === 'tanim' &&
+      filterRelevantSources(topic, collectedRawSources).length > 0
+    ) {
+      break;
+    }
+  }
+
   // A second, independent relevance barrier protects the pipeline even when a custom
   // adapter returns unrelated results. Unmatched material never reaches the depot.
   const searchResult = {
-    sources: filterRelevantSources(topic, fetchedSearchResult.sources),
-    errors: fetchedSearchResult.errors,
+    sources: filterRelevantSources(topic, collectedRawSources),
+    errors: collectedErrors,
   };
 
   if (searchResult.sources.length === 0) {
@@ -777,7 +815,7 @@ export async function runAutonomousKnowledgePipeline(
         status: 'tamamlandi',
       },
       {
-        title: `Taramacı v5.5: ${rapidWordMap.uniqueWordsListed} Kelime Listelendi & Dağıtıldı`,
+        title: `Taramacı ${rapidWordMap.version}: ${rapidWordMap.uniqueWordsListed} Kelime Listelendi & Dağıtıldı`,
         detail: rapidWordMap.summary,
         status: 'tamamlandi',
       },
@@ -858,6 +896,7 @@ export async function runAutonomousKnowledgePipeline(
           rules: nextMemory.semantic.rules,
           memory: finalMemoryWithLesson,
           rapidWords: rapidWordMap,
+          aspect,
         })
       : null;
 

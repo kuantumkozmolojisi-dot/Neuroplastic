@@ -45,7 +45,7 @@ const ROUTING_RULES: AgentSignals[] = [
     agentId: 'acra-uzman-anlam', threshold: 26,
     evaluate: (input, p) => {
       const f = foldTurkish(input); const reasons: string[] = [];
-      if (/\b(nedir|kimdir|ne demektir|anlami nedir|acikla|tanimla)\b/.test(f)) reasons.push('Tanım/kavram sorusu');
+      if (/\b(nedir|kimdir|ne demektir|anlami nedir|acikla|tanimla|ne ise yarar|faydalari|yararlari|ozellikleri|zararlari|nasil tuketilir)\b/.test(f)) reasons.push('Tanım/kavram sorusu');
       if (p.entities.length > 0) reasons.push(`${p.entities.length} odak kavram`);
       return reasons;
     },
@@ -63,8 +63,55 @@ const ROUTING_RULES: AgentSignals[] = [
     evaluate: (input, p) => {
       const f = foldTurkish(input); const reasons: string[] = [];
       if (p.numericExpressions.length > 0 || p.namedValues.length > 0) reasons.push('Sayısal ifade/değer algılandı');
-      if (/(denklem|hesapla|yuzde|oran|oranti|aritmetik|istatistik|toplam|ortalama|carp|bol|kac eder)/.test(f)) reasons.push('Matematik görevi işareti');
-      if (/[0-9]\s*[+\-*\/=<>]\s*[0-9]/.test(input)) reasons.push('Açık matematiksel ifade');
+      if (/(denklem|hesapla|yuzde|oran|oranti|aritmetik|istatistik|toplam|ortalama|carp|bol|kac eder|ebob|ekok|kok|karekok|alan|cevre|hiz|yol|isci|yas|kombinasyon|permutasyon|faktoriyel|karisim|hipotenus|zamla|indirimle)/.test(f)) reasons.push('Matematik görevi işareti');
+      if (/[0-9x]\s*[+\-*\/×÷^=<>]\s*[0-9x]/.test(input)) reasons.push('Açık matematiksel ifade');
+      return reasons;
+    },
+  },
+  {
+    agentId: 'acra-uzman-hesapci', threshold: 30,
+    evaluate: (input, p) => {
+      const f = foldTurkish(input); const reasons: string[] = [];
+      if (p.numericExpressions.length > 0 || p.namedValues.length > 0) reasons.push('Sayısal ifade/değer algılandı');
+      if (/(denklem|hesapla|yuzde|ebob|ekok|asal carpan|faktoriyel|kombinasyon|permutasyon|hipotenus|ucgen|daire|cember|alan|cevre|birlikte|kac saat|kac km|yaslari|karistir|zam|indirim|x²|x\^2|sqrt|√)/.test(f)) reasons.push('Matematik görevi işareti');
+      if (/[0-9xy]\s*[+\-*\/×÷^=]\s*[0-9xy(]/.test(input)) reasons.push('Açık cebirsel/sayısal denklem');
+      return reasons;
+    },
+  },
+  {
+    agentId: 'acra-uzman-kanitci', threshold: 30,
+    evaluate: (input, p) => {
+      const f = foldTurkish(input); const reasons: string[] = [];
+      if (/(\|-|⊢|⊨|≡|∧|∨|¬|⇒|⇔|->|=>|<=>|<->)/.test(input)) reasons.push('Biçimsel önerme mantığı simgesi');
+      if (/(totoloji|celiski|olumsal|esdeger|dogruluk tablosu|karsi ornek|gecerli mi|yanilgi|sonucu onaylama|onculu yadsima)/.test(f)) reasons.push('Kanıt/doğruluk tablosu isteği');
+      if (p.rules.length > 0 && /(demek ki|o halde|kesinlikle|mutlaka)/.test(f)) reasons.push('Çıkarım geçerlilik kontrolü');
+      return reasons;
+    },
+  },
+  {
+    agentId: 'acra-uzman-siralayici', threshold: 30,
+    evaluate: (input, _p) => {
+      const f = foldTurkish(input); const reasons: string[] = [];
+      if (/(dogrucu|yalanci)/.test(f)) reasons.push('Doğrucu–Yalancı mantık bulmacası');
+      if (/(sirada|once|sonra|en sonda|sonuncu|birinci|ikinci|ucuncu|dorduncu|sirala)/.test(f)) reasons.push('Sıralama CSP bulmaca işareti');
+      if (/(bazi|kimi|yalnizca|sadece)/.test(f) && /(tum|hicbir|bazi|o halde)/.test(f)) reasons.push('Kategorik kıyas doğrulama');
+      return reasons;
+    },
+  },
+  {
+    agentId: 'acra-uzman-sorgulayici', threshold: 26,
+    evaluate: (input, _p) => {
+      const f = foldTurkish(input); const reasons: string[] = [];
+      if (/(nedir|ne ise yarar|fayda|yarar|zarar|ozellik|nasil calis|nasil olus|nasil tuketil|tarihce|koken|besin degeri|kalori)/.test(f)) reasons.push('Yön duyarlı bilgi sorgusu');
+      return reasons;
+    },
+  },
+  {
+    agentId: 'acra-uzman-zincirci', threshold: 30,
+    evaluate: (input, p) => {
+      const f = foldTurkish(input); const reasons: string[] = [];
+      if (p.rules.length >= 2) reasons.push('Çoklu kural zinciri');
+      if (/(olmasaydi|olmasa|kalksa|dursaydi|ne olurdu|nedensellik|zincir|dongu|kopru)/.test(f)) reasons.push('Nedensellik grafiği / karşı-olgusal soru');
       return reasons;
     },
   },

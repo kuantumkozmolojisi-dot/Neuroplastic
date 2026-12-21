@@ -1,0 +1,411 @@
+{
+  "timestamp": "2026-12-21T14:26:51.483Z",
+  "liveNetworkAvailable": true,
+  "passedCount": 40,
+  "totalCount": 40,
+  "passRatePercent": 100,
+  "rows": [
+    {
+      "id": "MAT-01",
+      "category": "matematik",
+      "agent": "Hesapçı",
+      "question": "(12 + 8) × 3 - 15 ÷ 3 işleminin sonucu kaçtır?",
+      "expected": "55",
+      "actual": "Aritmetik sonuç: (12 + 8) × 3 - 15 ÷ 3 = 55. |   • Güvenli işlem önceliği ayrıştırıcısı: (12 + 8) × 3 - 15 ÷ 3 = 55 |   ✓ Sıfır-eval doğrulaması: sonlu reel sonuç 55 ✓",
+      "passed": true,
+      "durationMs": 128
+    },
+    {
+      "id": "MAT-02",
+      "category": "matematik",
+      "agent": "Hesapçı",
+      "question": "√144 + 2^5 - 6 işleminin sonucu nedir?",
+      "expected": "38",
+      "actual": "Aritmetik sonuç: √144 + 2^5 - 6 = 38. |   • Güvenli işlem önceliği ayrıştırıcısı: √144 + 2^5 - 6 = 38 |   ✓ Sıfır-eval doğrulaması: sonlu reel sonuç 38 ✓",
+      "passed": true,
+      "durationMs": 56
+    },
+    {
+      "id": "MAT-03",
+      "category": "matematik",
+      "agent": "Hesapçı",
+      "question": "3(x - 2) = 2x + 5 denklemini çöz",
+      "expected": "x = 11",
+      "actual": "Doğrusal denklem çözümü: 3(x - 2) = 2x + 5 ⇒ x = 11 (doğrulandı: 27 = 27). |   • Sol taraf: 3x + (-6) |   • Sağ taraf: 2x + (5) |   • İndirgeme: 1x = 11 ⇒ x = 11 |   ✓ Yerine koyma doğrulaması: Sol = 27, Sağ = 27 ✓ | Yüksek mantık çapraz kontrolü: 2 aktif önerme, 7 toplam kural v",
+      "passed": true,
+      "durationMs": 57
+    },
+    {
+      "id": "MAT-04",
+      "category": "matematik",
+      "agent": "Hesapçı",
+      "question": "(x + 4) / 2 = 7 denkleminin kökü kaçtır?",
+      "expected": "x = 10",
+      "actual": "Doğrusal denklem çözümü: (x + 4) / 2 = 7 ⇒ x = 10 (doğrulandı: 7 = 7). |   • Sol taraf: 0.5x + (2) |   • Sağ taraf: 0x + (7) |   • İndirgeme: 0.5x = 5 ⇒ x = 10 |   ✓ Yerine koyma doğrulaması: Sol = 7, Sağ = 7 ✓ | Yüksek mantık çapraz kontrolü: 2 aktif önerme, 7 toplam kural ve Se",
+      "passed": true,
+      "durationMs": 56
+    },
+    {
+      "id": "MAT-05",
+      "category": "matematik",
+      "agent": "Hesapçı",
+      "question": "5x - 7 = 2x + 8 denkleminde x kaçtır?",
+      "expected": "x = 5",
+      "actual": "Doğrusal denklem çözümü: 5x - 7 = 2x + 8 ⇒ x = 5 (doğrulandı: 18 = 18). |   • Sol taraf: 5x + (-7) |   • Sağ taraf: 2x + (8) |   • İndirgeme: 3x = 15 ⇒ x = 5 |   ✓ Yerine koyma doğrulaması: Sol = 18, Sağ = 18 ✓ | Yüksek mantık çapraz kontrolü: 2 aktif önerme, 7 toplam kural ve Se",
+      "passed": true,
+      "durationMs": 57
+    },
+    {
+      "id": "MAT-06",
+      "category": "matematik",
+      "agent": "Hesapçı",
+      "question": "x² - 5x + 6 = 0 denkleminin kökleri nelerdir?",
+      "expected": "x₁ = 2, x₂ = 3",
+      "actual": "İkinci derece denklem çözümü: x² - 5x + 6 = 0 ⇒ Δ = 1, kökler: x₁ = 2, x₂ = 3 (doğrulandı ✓). |   • Standart form: 1x² + (-5)x + (6) = 0 |   • Kökler: x₁ = 2, x₂ = 3 |   ✓ Yerine koyma doğrulaması: f(2)=0, f(3)=0 ✓",
+      "passed": true,
+      "durationMs": 45
+    },
+    {
+      "id": "MAT-07",
+      "category": "matematik",
+      "agent": "Hesapçı",
+      "question": "2x² + 4x + 2 = 0 denkleminin çözüm kümesi nedir?",
+      "expected": "Δ = 0, x = -1",
+      "actual": "İkinci derece denklem çözümü: 2x² + 4x + 2 = 0 ⇒ Δ = 0, tek reel kök x = -1 (doğrulandı ✓). |   • Standart form: 2x² + (4)x + (2) = 0 |   • Çakışık kök: x = -1 |   ✓ Yerine koyma doğrulaması: f(-1)=0 ✓",
+      "passed": true,
+      "durationMs": 49
+    },
+    {
+      "id": "MAT-08",
+      "category": "matematik",
+      "agent": "Hesapçı",
+      "question": "x² + 2x + 5 = 0 denkleminin reel kökü var mı?",
+      "expected": "reel kök yoktur (Δ = -16)",
+      "actual": "İkinci derece denklem: x² + 2x + 5 = 0 ⇒ Δ = -16 < 0 olduğu için reel kök yoktur. |   • Standart form: 1x² + (2)x + (5) = 0 |   • Diskriminant Δ = 2² - 4·1·5 = -16 < 0 |   ✓ Δ < 0 olduğundan reel sayı kümesinde kök yoktur.",
+      "passed": true,
+      "durationMs": 53
+    },
+    {
+      "id": "MAT-09",
+      "category": "matematik",
+      "agent": "Hesapçı",
+      "question": "x + y = 14, x - y = 4 denklem sistemini çöz",
+      "expected": "x = 9, y = 5",
+      "actual": "2×2 denklem sistemi çözümü: x = 9, y = 5 (doğrulandı ✓). |   • D = (1)·(-1) - (1)·(1) = -2 |   • Dx = -18 ⇒ x = 9 |   • Dy = -10 ⇒ y = 5 |   ✓ Yerine koyma doğrulaması: (1) 14 = 14, (2) 4 = 4 ✓ | Yüksek mantık çapraz kontrolü: 4 aktif önerme, 7 toplam kural ve Semantik Bellekten ",
+      "passed": true,
+      "durationMs": 49
+    },
+    {
+      "id": "MAT-10",
+      "category": "matematik",
+      "agent": "Hesapçı",
+      "question": "2x + 3y = 13, x - y = 1 sisteminin çözümü nedir?",
+      "expected": "x = 3.2, y = 2.2",
+      "actual": "2×2 denklem sistemi çözümü: x = 3.2, y = 2.2 (doğrulandı ✓). |   • D = (2)·(-1) - (1)·(3) = -5 |   • Dx = -16 ⇒ x = 3.2 |   • Dy = -11 ⇒ y = 2.2 |   ✓ Yerine koyma doğrulaması: (1) 13 = 13, (2) 1 = 1 ✓",
+      "passed": true,
+      "durationMs": 47
+    },
+    {
+      "id": "MAT-11",
+      "category": "matematik",
+      "agent": "Hesapçı",
+      "question": "EBOB(48, 180) kaçtır?",
+      "expected": "12",
+      "actual": "EBOB(48, 180) = 12 (doğrulandı ✓). |   • Öklid algoritması: (48, 180) ⇒ EBOB = 12",
+      "passed": true,
+      "durationMs": 99
+    },
+    {
+      "id": "MAT-12",
+      "category": "matematik",
+      "agent": "Hesapçı",
+      "question": "EKOK(12, 18) kaçtır?",
+      "expected": "36",
+      "actual": "EKOK(12, 18) = 36 (doğrulandı ✓). |   • EBOB(12, 18) = 6 |   • EKOK = (12 × 18) / 6 = 36 |   ✓ EBOB × EKOK = 216 = 12 × 18 ✓",
+      "passed": true,
+      "durationMs": 94
+    },
+    {
+      "id": "MAT-13",
+      "category": "matematik",
+      "agent": "Hesapçı",
+      "question": "360 sayısının asal çarpanları nelerdir?",
+      "expected": "2 × 2 × 2 × 3 × 3 × 5",
+      "actual": "360 sayısının asal çarpanları: 2 × 2 × 2 × 3 × 3 × 5 (doğrulandı ✓). |   • Bölen ağacı: 360 = 2 × 2 × 2 × 3 × 3 × 5 |   ✓ Çarpım doğrulaması: 2×2×2×3×3×5 = 360 ✓",
+      "passed": true,
+      "durationMs": 77
+    },
+    {
+      "id": "MAT-14",
+      "category": "matematik",
+      "agent": "Hesapçı",
+      "question": "C(10, 3) kombinasyonu kaçtır?",
+      "expected": "120",
+      "actual": "Kombinasyon: C(10, 3) = 120 (doğrulandı ✓). |   • C(10, 3) = 10! / (3! × 7!) = 120 |   ✓ Simetri kontrolü: C(10, 7) = 120 ✓ | Yüksek mantık çapraz kontrolü: 2 aktif önerme, 7 toplam kural ve Semantik Bellekten 0 ilgili olgu tarandı.",
+      "passed": true,
+      "durationMs": 100
+    },
+    {
+      "id": "MAT-15",
+      "category": "matematik",
+      "agent": "Hesapçı",
+      "question": "P(6, 3) permütasyonu kaçtır?",
+      "expected": "120",
+      "actual": "Permütasyon: P(6, 3) = 120 (doğrulandı ✓). |   • P(6, 3) = 6! / 3! = 120 |   ✓ Bağıntı: P(6,3) = C(6,3) × 3! = 120 ✓ | Yüksek mantık çapraz kontrolü: 2 aktif önerme, 7 toplam kural ve Semantik Bellekten 0 ilgili olgu tarandı.",
+      "passed": true,
+      "durationMs": 87
+    },
+    {
+      "id": "MAT-16",
+      "category": "matematik",
+      "agent": "Hesapçı",
+      "question": "%20 zamla 240 TL olan ürünün eski fiyatı kaçtır?",
+      "expected": "200",
+      "actual": "Ters yüzde çözümü: Başlangıç değeri = 200 (kontrol: 200 %20 zamla = 240 ✓). |   • x × 1.2 = 240 |   • x = 240 / 1.2 = 200 |   ✓ Geri kontrol: 200 × 1.2 = 240 ✓ | Yüksek mantık çapraz kontrolü: 2 aktif önerme, 7 toplam kural ve Semantik Bellekten 0 ilgili olgu tarandı.",
+      "passed": true,
+      "durationMs": 45
+    },
+    {
+      "id": "MAT-17",
+      "category": "matematik",
+      "agent": "Hesapçı",
+      "question": "100 liraya önce %20 zam sonra %20 indirim yapılırsa yeni fiyat ne olur?",
+      "expected": "96 (net -%4)",
+      "actual": "Bileşik yüzde sonucu: 100 → 120 → 96 (net değişim: -%4, doğrulandı ✓). |   • 1. adım: 100 × 1.2 = 120 |   • 2. adım: 120 × 0.8 = 96 |   • Net değişim: -%4 |   ✓ Doğrudan çarpan kontrolü: 96 = 96 ✓",
+      "passed": true,
+      "durationMs": 43
+    },
+    {
+      "id": "MAT-18",
+      "category": "matematik",
+      "agent": "Hesapçı",
+      "question": "Dik kenarları 9 ve 12 olan dik üçgenin hipotenüsü kaçtır?",
+      "expected": "15",
+      "actual": "Pisagor çözümü: Dik kenarları 9 ve 12 olan üçgenin hipotenüsü = 15 (doğrulandı ✓). |   • c² = 9² + 12² = 81 + 144 = 225 |   • c = √225 = 15 |   ✓ Pisagor kontrolü: 225 = 225 ✓ | Yüksek mantık çapraz kontrolü: 4 aktif önerme, 7 toplam kural ve Semantik Bellekten 0 ilgili olgu tara",
+      "passed": true,
+      "durationMs": 42
+    },
+    {
+      "id": "MAT-19",
+      "category": "matematik",
+      "agent": "Hesapçı",
+      "question": "Ali bir işi 6 günde, Veli 12 günde bitiriyor. İkisi birlikte kaç günde bitirir?",
+      "expected": "4 gün",
+      "actual": "İşçi problemi çözümü: İkisi birlikte işi 4 gun içinde bitirir (doğrulandı ✓). |   • 1/t = 1/6 + 1/12 = 18/72 |   • t = (6×12)/(6+12) = 4 gun |   ✓ İş tamamlama doğrulaması: 4/6 + 4/12 = 1 tam iş ✓ | Yüksek mantık çapraz kontrolü: 6 aktif önerme, 7 toplam kural ve Semantik Bellekt",
+      "passed": true,
+      "durationMs": 47
+    },
+    {
+      "id": "MAT-20",
+      "category": "matematik",
+      "agent": "Hesapçı",
+      "question": "200 gram %30 şekerli su ile 300 gram %10 şekerli su karıştırılırsa yeni oran yüzde kaç olur?",
+      "expected": "%18",
+      "actual": "Karışım problemi çözümü: Yeni derişim = %18 (toplam kütle 500, madde 90, doğrulandı ✓). |   • Toplam madde = 200×30% + 300×10% = 90 |   • Toplam kütle = 500 |   • Yeni oran = (90 / 500) × 100 = %18 |   ✓ Kütle korunumu kontrolü: 200×30+300×10=9000 ≈ 9000 ✓ | Yüksek mantık çapraz ",
+      "passed": true,
+      "durationMs": 50
+    },
+    {
+      "id": "MAT-21",
+      "category": "matematik",
+      "agent": "Hesapçı",
+      "question": "Bir baba oğlundan 24 yaş büyüktür. 6 yıl sonra babanın yaşı oğlunun 3 katı olacağına göre bugünkü yaşları kaçtır?",
+      "expected": "küçük 6, büyük 30",
+      "actual": "Yaş problemi çözümü: Bugün küçük = 6, büyük = 30 yaşındadır (doğrulandı ✓). |   • (y + 6 + 24) = 3(y + 6) |   • y = 6, büyük = 30 | Yüksek mantık çapraz kontrolü: 4 aktif önerme, 7 toplam kural ve Semantik Bellekten 0 ilgili olgu tarandı.",
+      "passed": true,
+      "durationMs": 46
+    },
+    {
+      "id": "MAT-22",
+      "category": "matematik",
+      "agent": "Hesapçı",
+      "question": "360 km yolu saatte 90 km hızla giden araç kaç saatte alır?",
+      "expected": "4 saat",
+      "actual": "Hız–yol–zaman çözümü: Yolculuk 4 saat sürer (doğrulandı ✓). |   • t = d / v = 360 / 90 = 4 saat |   ✓ Ters kontrol: 90 × 4 = 360 km ✓ | Yüksek mantık çapraz kontrolü: 2 aktif önerme, 7 toplam kural ve Semantik Bellekten 0 ilgili olgu tarandı.",
+      "passed": true,
+      "durationMs": 43
+    },
+    {
+      "id": "KAN-01",
+      "category": "mantik",
+      "agent": "Kanıtçı",
+      "question": "P => Q, Q => R |- P => R geçerli mi?",
+      "expected": "GEÇERLİ ÇIKARIM (8/8)",
+      "actual": "GEÇERLİ ÇIKARIM (8/8 doğruluk tablosu satırı doğrulandı): [P => Q, Q => R] ⊨ P => R.",
+      "passed": true,
+      "durationMs": 41
+    },
+    {
+      "id": "KAN-02",
+      "category": "mantik",
+      "agent": "Kanıtçı",
+      "question": "P => Q, Q |- P geçerli mi?",
+      "expected": "GEÇERSİZ + Sonucu Onaylama Yanılgısı",
+      "actual": "GEÇERSİZ ÇIKARIM: [P => Q, Q] öncülleri \"P\" sonucunu zorunlu kılmaz. Karşı-örnek: (P=Y, Q=D) — Sonucu Onaylama Yanılgısı (Affirming the Consequent): P ⇒ Q ve Q iken P zorunlu değildir.",
+      "passed": true,
+      "durationMs": 44
+    },
+    {
+      "id": "KAN-03",
+      "category": "mantik",
+      "agent": "Kanıtçı",
+      "question": "P => Q, !P |- !Q geçerli mi?",
+      "expected": "GEÇERSİZ + Öncülü Yadsıma Yanılgısı",
+      "actual": "GEÇERSİZ ÇIKARIM: [P => Q, !P] öncülleri \"!Q\" sonucunu zorunlu kılmaz. Karşı-örnek: (P=Y, Q=D) — Öncülü Yadsıma Yanılgısı (Denying the Antecedent): P ⇒ Q ve ¬P iken ¬Q zorunlu değildir.",
+      "passed": true,
+      "durationMs": 41
+    },
+    {
+      "id": "KAN-04",
+      "category": "mantik",
+      "agent": "Kanıtçı",
+      "question": "!(P & Q) ≡ !P | !Q",
+      "expected": "MANTIKSAL EŞDEĞER (De Morgan)",
+      "actual": "MANTIKSAL EŞDEĞER: (!(P & Q)) ≡ (!P | !Q) [4/4 satırda birebir aynı].",
+      "passed": true,
+      "durationMs": 39
+    },
+    {
+      "id": "KAN-05",
+      "category": "mantik",
+      "agent": "Kanıtçı",
+      "question": "((P => Q) & !Q) => !P totoloji midir?",
+      "expected": "TOTOLOJİ",
+      "actual": "\"((P => Q) & !Q) => !P\" ⇒ TOTOLOJİ (her atamada Doğru).",
+      "passed": true,
+      "durationMs": 41
+    },
+    {
+      "id": "KAN-06",
+      "category": "mantik",
+      "agent": "Kanıtçı",
+      "question": "Eğer yağmur yağarsa zemin ıslanır. Zemin ıslaktır, demek ki kesinlikle yağmur yağmıştır.",
+      "expected": "Sonucu Onaylama Yanılgısı",
+      "actual": "Mantık Hatası — Sonucu Onaylama Yanılgısı (Affirming the Consequent): \"yağmur yağarsa ⇒ zemin ıslanır\" tek yönlü kuralında sonucun gerçekleşmiş olması öncülün kesinlikle gerçekleştiğini kanıtlamaz; başka nedenler de aynı sonucu doğurabilir.",
+      "passed": true,
+      "durationMs": 61
+    },
+    {
+      "id": "SIR-01",
+      "category": "bulmaca",
+      "agent": "Sıralayıcı",
+      "question": "Ali, Burak, Cem, Deniz yarışıyor. Deniz ilk sırada. Ali, Burak'tan önce bitirdi. Cem, Ali'den önce bitirdi.",
+      "expected": "Deniz → Cem → Ali → Burak",
+      "actual": "TEKİL SIRA ÇÖZÜMÜ (3 kısıt, geriye izleme ile kanıtlandı): 1) Deniz → Cem → Ali → Burak",
+      "passed": true,
+      "durationMs": 102
+    },
+    {
+      "id": "SIR-02",
+      "category": "bulmaca",
+      "agent": "Sıralayıcı",
+      "question": "A: \"İkimiz de yalancıyız.\" B hiçbir şey söylemiyor. Kim doğrucu kim yalancı?",
+      "expected": "A=Yalancı, B=Doğrucu",
+      "actual": "TEKİL ÇÖZÜM (Doğrucu–Yalancı doğruluk tablosu): A=Yalancı, B=Doğrucu.",
+      "passed": true,
+      "durationMs": 49
+    },
+    {
+      "id": "SIR-03",
+      "category": "bulmaca",
+      "agent": "Sıralayıcı",
+      "question": "Tüm insanlar ölümlüdür. Bazı canlılar insandır. O halde bazı canlılar ölümlüdür.",
+      "expected": "GEÇERLİ KİYAS (AII)",
+      "actual": "GEÇERLİ KİYAS (AII, 255/255 Venn modeli doğrulandı): \"Tüm insanlar ölümlüdür\" + \"Bazı canlılar insandır\" ⊨ \"bazı canlılar ölümlüdür\".",
+      "passed": true,
+      "durationMs": 83
+    },
+    {
+      "id": "SIR-04",
+      "category": "bulmaca",
+      "agent": "Sıralayıcı",
+      "question": "Tüm kediler hayvandır. Tüm köpekler hayvandır. O halde tüm kediler köpektir.",
+      "expected": "GEÇERSİZ KİYAS (AAA dağıtılmamış orta terim)",
+      "actual": "GEÇERSİZ KİYAS (AAA): \"Tüm kediler hayvandır\" ve \"Tüm köpekler hayvandır\" öncülleri \"tüm kediler köpektir\" sonucunu zorunlu kılmaz. Venn karşı-örnek kümesi: {ked, hayvan, kopek-değil}.",
+      "passed": true,
+      "durationMs": 5
+    },
+    {
+      "id": "ZIN-01",
+      "category": "nedensellik",
+      "agent": "Zincirci",
+      "question": "Şiddetli yağmur yağarsa nehir taşar. Nehir taşarsa köprü kapanır. Köprü kapanırsa trafik durur. Şiddetli yağmur yağdı.",
+      "expected": "3 adımlı zincir + trafik durur",
+      "actual": "Bağımsız akıl yürütme sonucu (2 yeni bulgu): Yeni türetilen bileşik kural: \"siddetli yagmur yagar\" gerçekleşirse doğrudan \"kopru kapanir\" sonucuna yol açar. Yeni türetilen bileşik kural: \"nehir tasar\" gerçekleşirse doğrudan \"trafik durur\" sonucuna yol açar. | Çok adımlı nedensell",
+      "passed": true,
+      "durationMs": 15
+    },
+    {
+      "id": "ZIN-02",
+      "category": "nedensellik",
+      "agent": "Zincirci",
+      "question": "Yağmur yağarsa zemin ıslanır. Zemin ıslanırsa araç kayar. Yağmur olmasaydı ne olurdu?",
+      "expected": "Karşı-olgusal: zemin ıslanmaz, araç kaymaz",
+      "actual": "Bağımsız akıl yürütme sonucu (1 yeni bulgu): Yeni türetilen bileşik kural: \"yagmur yagar\" gerçekleşirse doğrudan \"arac kayar\" sonucuna yol açar. | Çok adımlı nedensellik zinciri (2 sıçrama): yagmur yagar → zemin islanir → arac kayar | Karşı-olgusal analiz: \"yagmur yagar\" olmasayd",
+      "passed": true,
+      "durationMs": 9
+    },
+    {
+      "id": "PUS-01",
+      "category": "mantik",
+      "agent": "Pusula",
+      "question": "Sokrates bir insandır. Sokrates bir insan değildir.",
+      "expected": "Tam 1 çelişki çifti (çift sayım yok!)",
+      "actual": "Yüksek mantık çapraz kontrolü: 2 aktif önerme, 7 toplam kural ve Semantik Bellekten 0 ilgili olgu tarandı. | Denetçi uyarısı: Denetim uyarısı: 2 öğe reddedilip semantik bellekten engellendi (1 çelişki).",
+      "passed": true,
+      "durationMs": 56
+    },
+    {
+      "id": "YAZ-01",
+      "category": "nedensellik",
+      "agent": "Kıraç",
+      "question": "Ağaç kesilirse toprak aşınır. Toprak aşınırsa sel oluşur. Sel oluşursa yollar kapanır.",
+      "expected": "Geçişli zincirde yanlış \"Eksik Köprü\" uyarısı yok",
+      "actual": "Bağımsız akıl yürütme sonucu (3 yeni bulgu): Zincirleme çıkarım: \"sel olusur\" gerçekleşir. Yeni türetilen bileşik kural: \"toprak asinir\" gerçekleşirse doğrudan \"yollar kapanir\" sonucuna yol açar. Zincirleme çıkarım: \"yollar kapanir\" gerçekleşir. | Çok adımlı nedensellik zinciri (",
+      "passed": true,
+      "durationMs": 6
+    },
+    {
+      "id": "WEB-01",
+      "category": "arastirma_canli",
+      "agent": "Sorgulayıcı+Depo+Doğrulama+Derinöz+Mizan-G",
+      "question": "Ayva nedir?",
+      "expected": "Bilinmiyor → Canlı web → Doğrula → Teslim → Tam Türkçe tanım",
+      "actual": "bilinmeyen_arastirildi | Teslim: Özlem · Derin Anlam & Kavram Ağı Uzmanı | Yanıt: Ayva — Doğrulanmış Yanıt: Ayva (Cydonia oblonga), gülgiller (Rosaceae) familyasından 4–5 m boylanan, kırmızı kahverengi gövdeli meyve ağacıdır. Öne Çıkan Doğrulanmış Bilgiler: • Ayva reçeli, Türk mu",
+      "passed": true,
+      "liveNetwork": true,
+      "durationMs": 1868
+    },
+    {
+      "id": "WEB-02",
+      "category": "arastirma_canli",
+      "agent": "Sorgulayıcı+Depo+Doğrulama+Derinöz+Mizan-G",
+      "question": "Elma nedir?",
+      "expected": "Bilinmiyor → Canlı web → Teslim → Tam Türkçe tanım",
+      "actual": "bilinmeyen_arastirildi | Teslim: Özlem · Derin Anlam & Kavram Ağı Uzmanı | Yanıt: Elma — Doğrulanmış Yanıt: Elma (Malus domestica), gülgiller (Rosaceae) familyasından kültürü yapılan bir meyve türüdür. Öne Çıkan Doğrulanmış Bilgiler: • Elma şarabı, elma suyunun fermantasyonu ile ",
+      "passed": true,
+      "liveNetwork": true,
+      "durationMs": 1655
+    },
+    {
+      "id": "YON-01",
+      "category": "arastirma_yon",
+      "agent": "Sorgulayıcı+Depo+Derinöz+Mizan-G",
+      "question": "Elma ne işe yarar? (bellekte yalnızca tanımı varken)",
+      "expected": "Eksik yönü dürüstçe bildir → \"Elma faydaları\" araştır → fayda cümlesini öne çıkar",
+      "actual": "Gap: true | \"Elma\" kavramının genel tanımını biliyorum, ancak faydaları ve işlevi hakkında doğrulanmış bilgim yok. Bu eksik yönü araştırmalıyım. | Yanıt: Elma — Doğrulanmış Yanıt: Elma, lif içeriği sayesinde sindirim sistemini düzenler ve bağırsak sağlığını korur. Öne Çıkan Doğru",
+      "passed": true,
+      "durationMs": 105
+    },
+    {
+      "id": "YON-02",
+      "category": "arastirma_yon",
+      "agent": "Sorgulayıcı",
+      "question": "Elmanın faydaları nelerdir? (bellekte yalnızca tanımı varken)",
+      "expected": "Tanımı biliyorum ama faydalarını bilmiyorum → araştırma tetiklenmeli",
+      "actual": "\"Elma\" kavramının genel tanımını biliyorum, ancak faydaları ve işlevi hakkında doğrulanmış bilgim yok. Bu eksik yönü araştırmalıyım.",
+      "passed": true,
+      "durationMs": 1
+    }
+  ]
+}

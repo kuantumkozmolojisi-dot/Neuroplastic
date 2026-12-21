@@ -10,6 +10,7 @@ import {
   RapidWordDispatchMap,
 } from './types';
 import {normalizeEntityKey, textMentionsConcept} from './acraPerception';
+import {factMatchesAspect, KnowledgeAspect} from './acraAspectPlanner';
 
 export interface WordComparisonResult {
   wordA: string;
@@ -34,7 +35,10 @@ function isVerifiedFactAboutTopic(fact: AcraProposition, topic: string): boolean
   const metadataMatchesTopic =
     normalizeEntityKey(fact.subject) === conceptKey ||
     fact.evidenceIds.includes(`topic:${conceptKey}`);
-  return metadataMatchesTopic && textMentionsConcept(fact.rawText, topic);
+  return (
+    metadataMatchesTopic &&
+    (textMentionsConcept(fact.rawText, topic) || fact.evidenceIds.includes('anaphora:topic'))
+  );
 }
 
 function isVerifiedRuleAboutTopic(rule: AcraRule, topic: string): boolean {
@@ -456,6 +460,23 @@ export function evaluateTurkishSentenceQuality(
 
   const finite = hasTurkishFinitePredicate(sentence);
   if (!finite) {
+    // Handle real Turkish Wikipedia nominal-lead definitions like:
+    // "Elma (Malus domestica), gülgiller (Rosaceae) familyasından kültürü yapılan bir meyve türü."
+    const wikiNominalMatch = sentence.match(
+      /^(.{16,}?\b(?:bir|kültürü yapılan|yetişen|elde edilen|bilinen)\s+[^\s.,!?]+\s*(?:türü|ağacı|meyvesi|bitkisi|sebzesi|içecek|organı|yapısı|sistemi|kavramı|yöntemi|bilimi|hastalığı|maddesi|elementi|gezegeni))\.?$/i,
+    );
+    if (wikiNominalMatch) {
+      const base = wikiNominalMatch[1].trim();
+      const repaired = `${attachTurkishCopula(base)}.`;
+      return {
+        isValid: false,
+        hasFinitePredicate: false,
+        isFragment: false,
+        isGluedRunOn: false,
+        reason: 'Ansiklopedik isim cümlesi sonuna Türkçe ek-fiil (-dır/-dir) tamamlandı.',
+        repairedSentence: repaired,
+      };
+    }
     return {
       isValid: false,
       hasFinitePredicate: false,
@@ -749,8 +770,9 @@ export function synthesizeTopicAnswer(params: {
   rules: AcraRule[];
   memory: AcraMemoryState;
   rapidWords?: RapidWordDispatchMap;
+  aspect?: KnowledgeAspect;
 }): SynthesizedTopicAnswer {
-  const {topic, facts, rules, memory, rapidWords} = params;
+  const {topic, facts, rules, memory, rapidWords, aspect} = params;
   const conceptKey = normalizeEntityKey(topic);
   const topicCap = topic.charAt(0).toLocaleUpperCase('tr-TR') + topic.slice(1);
 
@@ -780,7 +802,15 @@ export function synthesizeTopicAnswer(params: {
       }
 
       if (fold.includes(conceptKey)) score += 40;
+      else if (f.evidenceIds.includes('anaphora:topic')) score += 28;
       if (f.subject === conceptKey) score += 18;
+
+      // Strong boost when sentence directly answers the asked aspect (e.g. fayda_islev vs tanim)
+      if (aspect && aspect !== 'tanim') {
+        if (f.evidenceIds.includes(`aspect:${aspect}`) || factMatchesAspect(text, aspect)) {
+          score += 70;
+        }
+      }
 
       // Strong boost for real Turkish definitional prose
       if (

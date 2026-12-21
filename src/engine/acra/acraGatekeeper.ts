@@ -5,6 +5,7 @@ import {
   constructTurkishSentencesForConcept,
   evaluateTurkishSentenceQuality,
 } from './acraLanguageSynthesis';
+import {hasTurkishAnaphoraToTopic} from './acraCausalGraph';
 import {
   AcraAuditReport,
   AcraGatekeeperCheck,
@@ -17,7 +18,9 @@ import {
 
 function isDefinitionalPrompt(input: string): boolean {
   const f = foldTurkish(input);
-  return /\b(nedir|kimdir|ne demektir|anlami nedir|anlami ne|acikla|tanimla)\b/.test(f);
+  return /\b(nedir|kimdir|ne demektir|anlami nedir|anlami ne|acikla|tanimla|ne ise yarar|faydalari|yararlari|ozellikleri|zararlari|nasil tuketilir)\b/.test(
+    f,
+  );
 }
 
 function extractMainConceptTokens(input: string): string[] {
@@ -103,24 +106,43 @@ export function runMandatoryAnswerGatekeeper(params: {
       }
     }
 
-    // Preserve structured headers, copyable code/math formulas, and explicit word verification lines
+    const foldKeepPunct = trimmed
+      .toLocaleLowerCase('tr-TR')
+      .replace(/ç/g, 'c')
+      .replace(/ğ/g, 'g')
+      .replace(/ı/g, 'i')
+      .replace(/ö/g, 'o')
+      .replace(/ş/g, 's')
+      .replace(/ü/g, 'u')
+      .replace(/â/g, 'a')
+      .replace(/î/g, 'i')
+      .replace(/û/g, 'u');
+
+    // Preserve structured headers, copyable code/math formulas, and explicit proof/solver outputs
+    const isMathStepLine =
+      /^[•✓]\s*(?:sol taraf|sag taraf|indirgeme|standart form|diskriminant|cakisik kok|kokler|yerine koyma|d =|dx =|dy =|oklid|ebob|ekok|bolen agaci|carpim dogrulamasi|c\(|p\(|simetri|baginti|0!|x\s*×|geri kontrol|1\.\s*adim|2\.\s*adim|net degisim|dogrudan carpan|ters kontrol|c²|c =|pisagor|alan =|cevre =|1\/t =|t =|yol =|buyuk =|kucuk =|y\s*=|\(y\s*\+|toplam madde|toplam kutle|yeni oran|kutle korunumu|guvenli islem|sifir-eval|is tamamlama)/i.test(
+        foldKeepPunct,
+      );
     const isStructuralHeader =
       /:$/.test(trimmed) ||
-      /^(kesin sayisal hesap|oranti cozumu|yuzde hesabi|lineer denklem|sozcuk dogrulama|denetci uyarisi|.* — dogrulanmis yanit)/i.test(
-        foldLine,
+      isMathStepLine ||
+      /^(kesin sayisal hesap|oranti cozumu|yuzde hesabi|ters yuzde|bilesik yuzde|lineer denklem|dogrusal denklem|ikinci derece denklem|2×2 denklem|denklem sistemi|denklemin cozumu|ebob\(|ekok\(|kombinasyon|permutasyon|faktoriyel|pisagor|ucgen alani|daire alani|cember cevresi|isci problemi|hiz–yol–zaman|yas problemi|karisim problemi|aritmetik sonuc|\d+\s+sayisinin asal carpanlari|sozcuk dogrulama|denetci uyarisi|gecerli cikarim|gecersiz cikarim|gecerli kiyas|gecersiz kiyas|tekil sira cozumu|tekil cozum|mantiksal esdeger|esdeger degil|mantik hatasi|karsi-olgusal analiz|cok adimli nedensellik|.* — dogrulanmis yanit)/i.test(
+        foldKeepPunct,
       );
     if (isStructuralHeader) {
       cleanedLines.push(rawLine);
       continue;
     }
 
-    // Fail closed on definitional answers: a fluent sentence about another subject
-    // is still wrong. Every substantive line must visibly stay anchored to the asked concept.
-    if (
-      isDef &&
-      focusTokens.length > 0 &&
-      !focusTokens.some((token) => textMentionsConcept(foldLine, token))
-    ) {
+    // Fail closed on definitional answers, while permitting genuine Turkish anaphora
+    // ("Bu meyve...", "Ayrıca C vitamini içerir.") immediately after an anchored line.
+    const prevCleanLine = [...cleanedLines].reverse().find((l) => l.trim().length > 0);
+    const hasDirectAnchor = focusTokens.some((token) => textMentionsConcept(foldLine, token));
+    const hasAnaphoraContinuation =
+      Boolean(prevCleanLine) &&
+      focusTokens.some((token) => textMentionsConcept(foldTurkish(prevCleanLine!), token)) &&
+      hasTurkishAnaphoraToTopic(trimmed.replace(/^•\s+/, ''), prevCleanLine);
+    if (isDef && focusTokens.length > 0 && !hasDirectAnchor && !hasAnaphoraContinuation) {
       leakCount += 1;
       rejectedFragments.push(
         `Konu dışı yanıt satırı engellendi: "${trimmed.slice(0, 140)}"`,

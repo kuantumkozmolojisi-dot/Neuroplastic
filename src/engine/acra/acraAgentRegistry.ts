@@ -119,14 +119,69 @@ export const ACRA_AGENT_PROFILES: Record<string, AcraAgentProfile> = {
       'BFS/Yığın/Asal sentez, karmaşıklık analizi, statik güvenlik taraması ve otomatik birim test üretimi.',
     tier: 'nicel_kod',
   },
+  'acra-uzman-kanitci': {
+    id: 'acra-uzman-kanitci',
+    codename: 'Kanıtçı',
+    version: 'v1.0',
+    name: 'Kanıtçı · Biçimsel Önerme & Doğruluk Tablosu Kanıtlayıcısı',
+    roleTitle: 'AST Mantık, Totoloji & Yanılgı Kanıtı',
+    scope:
+      'Önerme mantığı sözdizimi ağacı, tam 2ⁿ doğruluk tablosu, mantıksal eşdeğerlik, karşı-örnek üretimi ve sonucu onaylama / öncülü yadsıma yanılgısı tespiti.',
+    tier: 'cekim_mantik',
+  },
+  'acra-uzman-siralayici': {
+    id: 'acra-uzman-siralayici',
+    codename: 'Sıralayıcı',
+    version: 'v1.0',
+    name: 'Sıralayıcı · Kısıt Sağlama, Kıyas & Bulmaca Çözücüsü',
+    roleTitle: 'Geriye İzleme CSP, Venn & Doğrucu-Yalancı',
+    scope:
+      'Sıralama bulmacalarını geriye izleme (backtracking) ile çözer; kategorik kıyasları (Tüm/Hiçbir/Bazı/Yalnızca) 255 Venn modelinde sınar; Doğrucu-Yalancı problemlerini kesin olarak çözer.',
+    tier: 'cekim_mantik',
+  },
+  'acra-uzman-hesapci': {
+    id: 'acra-uzman-hesapci',
+    codename: 'Hesapçı',
+    version: 'v1.0',
+    name: 'Hesapçı · Sembolik Cebir, Geometri & Problem Çözücüsü',
+    roleTitle: 'Denklem, Sistem, Kombinatorik & Doğrulama',
+    scope:
+      'İki taraflı/parantezli doğrusal denklemler, ikinci derece denklemler (Δ), 2×2 sistemler, EBOB/EKOK, kombinatorik, Pisagor/geometri, ters-bileşik yüzde ve Türkçe kelime problemlerini yerine koyma doğrulamasıyla çözer.',
+    tier: 'nicel_kod',
+  },
+  'acra-uzman-sorgulayici': {
+    id: 'acra-uzman-sorgulayici',
+    codename: 'Sorgulayıcı',
+    version: 'v1.0',
+    name: 'Sorgulayıcı · Yön Duyarlı Bilgi Boşluğu & Araştırma Planlayıcısı',
+    roleTitle: 'Tanım / Fayda / İşlev Ayrımı & Hedefli Arama',
+    scope:
+      'Tanım ile fayda/işlev/özellik/nasıl çalışır sorularını ayırır; yalnızca tanım biliniyorsa eksik yönü dürüstçe bildirip çoklu hedefli arama sorgusu üretir.',
+    tier: 'dil_anlam',
+  },
+  'acra-uzman-zincirci': {
+    id: 'acra-uzman-zincirci',
+    codename: 'Zincirci',
+    version: 'v1.0',
+    name: 'Zincirci · Çok Adımlı Nedensellik Grafiği & Karşı-Olgusal Motor',
+    roleTitle: 'En Kısa Kanıt Yolu, Döngü & Karşı-Olgusal',
+    scope:
+      'Kurallardan yönlü nedensellik grafiği kurar, BFS en kısa kanıt yolunu ve döngüleri bulur, geçişli eksik köprüleri doğrular ve "X olmasaydı ne olurdu?" simülasyonu yapar.',
+    tier: 'cekim_mantik',
+  },
 };
 
 export const SPECIALIST_CATALOG_ORDERED: AcraAgentProfile[] = [
   ACRA_AGENT_PROFILES['acra-ajan-kapici'],
+  ACRA_AGENT_PROFILES['acra-uzman-sorgulayici'],
   ACRA_AGENT_PROFILES['acra-uzman-taramaci'],
   ACRA_AGENT_PROFILES['acra-uzman-sentez'],
+  ACRA_AGENT_PROFILES['acra-uzman-kanitci'],
+  ACRA_AGENT_PROFILES['acra-uzman-siralayici'],
+  ACRA_AGENT_PROFILES['acra-uzman-zincirci'],
   ACRA_AGENT_PROFILES['acra-uzman-yuksek-mantik'],
   ACRA_AGENT_PROFILES['acra-uzman-mantik'],
+  ACRA_AGENT_PROFILES['acra-uzman-hesapci'],
   ACRA_AGENT_PROFILES['acra-uzman-cumle'],
   ACRA_AGENT_PROFILES['acra-uzman-anlam'],
   ACRA_AGENT_PROFILES['acra-uzman-matematik'],
