@@ -1224,22 +1224,23 @@ export default function App() {
   }, []);
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#F6F8FB] text-[#0F172A] dark:bg-[#090C11] dark:text-[#E6ECF5] transition-colors">
+    <div className="min-h-screen flex flex-col bg-[radial-gradient(ellipse_at_top,_#eaf4ff_0%,_#f6f8fb_48%,_#f6f8fb_100%)] text-[#0F172A] dark:bg-[radial-gradient(ellipse_at_top,_#101a2c_0%,_#090c11_48%,_#090c11_100%)] dark:text-[#E6ECF5] transition-colors">
       {/* Clean 3-zone Top Bar: Wordmark · 4 Concise Hubs · 1 Action */}
-      <header className="sticky top-0 z-30 h-14 border-b border-slate-200 dark:border-slate-800/90 bg-[#F6F8FB]/95 dark:bg-[#090C11]/95">
-        <div className="max-w-[1400px] mx-auto h-full px-4 md:px-6 flex items-center justify-between gap-6">
+      <header className="sticky top-0 z-30 h-16 border-b border-slate-200/70 dark:border-white/10 bg-white/75 dark:bg-[#090C11]/75 backdrop-blur-2xl shadow-sm shadow-slate-900/5">
+        <div className="max-w-[1600px] mx-auto h-full px-4 md:px-8 flex items-center justify-between gap-6">
           <button
             type="button"
             onClick={() => {
               setTasksMode('acra');
               setActiveTab('tasks');
             }}
-            className="font-display text-xl font-semibold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0 cursor-pointer"
+            className="font-display text-xl md:text-2xl font-semibold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap shrink-0 cursor-pointer inline-flex items-center gap-2"
           >
-            Koza
+            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-gradient-to-br from-cyan-400 to-violet-500 text-sm font-black text-[#07101e] shadow-lg shadow-cyan-500/20">K</span>
+            <span>KOZA</span>
           </button>
 
-          <nav className="hidden md:flex items-center gap-8 text-sm font-medium">
+          <nav className="hidden md:flex items-center gap-1 rounded-2xl border border-slate-200/70 bg-slate-100/70 p-1 text-sm font-medium dark:border-white/10 dark:bg-white/[0.035]">
             {NAV_ITEMS.map((item) => {
               const active = activeTab === item.id;
               return (
@@ -1249,15 +1250,15 @@ export default function App() {
                   onClick={() => {
                     setActiveTab(item.id);
                   }}
-                  className={`relative py-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  className={`relative rounded-xl px-4 py-2 whitespace-nowrap shrink-0 transition-all cursor-pointer ${
                     active
-                      ? 'text-slate-900 dark:text-white'
-                      : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                      ? 'bg-white text-slate-900 shadow-sm dark:bg-white/10 dark:text-white'
+                      : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
                   }`}
                 >
                   {item.label}
                   {active && (
-                    <span className="absolute left-0 right-0 -bottom-[17px] h-[2px] bg-[#E8A849]" />
+                    <span className="absolute -right-1 -top-1 h-1.5 w-1.5 rounded-full bg-cyan-400" />
                   )}
                 </button>
               );
@@ -1285,7 +1286,7 @@ export default function App() {
         </div>
       </header>
 
-      <main className="flex-1 max-w-[1400px] w-full mx-auto px-4 md:px-6 py-5 md:py-6 pb-24 md:pb-8 flex flex-col">
+      <main className="flex-1 max-w-[1600px] w-full mx-auto px-4 md:px-8 py-6 md:py-8 pb-24 md:pb-8 flex flex-col">
         {activeTab === 'tasks' && (
           <TasksDashboard
             state={state}

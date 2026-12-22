@@ -34,6 +34,7 @@ import {
   ACRA_AGENT_PROFILES,
   SPECIALIST_CATALOG_ORDERED,
 } from '../engine/acra/acraAgentRegistry';
+import {AgentRosterPanel} from './AgentRosterPanel';
 
 interface AcraBasliderConsoleProps {
   memory: AcraMemoryState;
@@ -221,12 +222,10 @@ export function AcraBasliderConsole({
         <div className="px-5 py-4 md:px-6 flex flex-wrap items-center justify-between gap-4 border-b border-slate-200/80 dark:border-slate-800/80">
           <div>
             <h1 className="font-display text-xl md:text-2xl font-semibold text-slate-900 dark:text-white tracking-tight">
-              Başlider Bilişsel Çekirdek
+              Koza / Reasoning Studio
             </h1>
             <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-              Bilinmeyen konularda anında &ldquo;Ben bunu bilmiyorum, bunu öğrenmeliyim&rdquo; deyip otonom araştırır;{' '}
-              <span className="font-medium text-slate-700 dark:text-slate-200">Taramacı v5.5</span> kelimeleri dağıtır,{' '}
-              <span className="font-medium text-slate-700 dark:text-slate-200">Mizan-G v6.0</span> kapıdan geçirir.
+              Tarayıcıda çalışan sembolik ve kural tabanlı motor. Harici LLM bağlı değil; kaynak bulunamazsa sistem bunu açıkça söylemelidir.
             </p>
           </div>
 
@@ -258,6 +257,8 @@ export function AcraBasliderConsole({
             })}
           </div>
         </div>
+
+        <AgentRosterPanel session={activeSession} running={running} />
 
         {/* Input Form + 1-Click Scenario Bar */}
         <form onSubmit={(e) => void handleSubmit(e)} className="p-5 md:px-6 space-y-3">
