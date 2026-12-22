@@ -252,7 +252,7 @@ export function analyzeKnowledgeAspectGap(
 
   const suggestedSearchQueries =
     aspect === 'tanim'
-      ? [topic]
+      ? [topic, `${topic} ${ASPECT_QUERY_SUFFIX[aspect]}`]
       : [`${topic} ${ASPECT_QUERY_SUFFIX[aspect]}`, topic];
 
   let honestGapMessage: string | undefined;
