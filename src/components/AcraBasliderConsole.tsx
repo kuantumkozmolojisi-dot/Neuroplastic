@@ -34,6 +34,7 @@ import {
   ACRA_AGENT_PROFILES,
   SPECIALIST_CATALOG_ORDERED,
 } from '../engine/acra/acraAgentRegistry';
+import {AgentRosterPanel} from './AgentRosterPanel';
 
 interface AcraBasliderConsoleProps {
   memory: AcraMemoryState;
