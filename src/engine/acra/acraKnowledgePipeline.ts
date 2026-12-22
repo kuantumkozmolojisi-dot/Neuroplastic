@@ -741,7 +741,7 @@ export async function runAutonomousKnowledgePipeline(
     }
     if (
       aspect === 'tanim' &&
-      filterRelevantSources(topic, collectedRawSources).length > 0
+      filterRelevantSources(topic, collectedRawSources).length >= 2
     ) {
       break;
     }
