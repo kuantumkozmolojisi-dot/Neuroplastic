@@ -240,6 +240,7 @@ describe('BAŞLİDER ACRA 1.0 — Otonom Bilişsel Çekirdek ve Doğrulama Testl
     expect(webCallCount).toBe(2);
     expect(trace1.triggeredResearch).toBe(true);
     expect(trace1.phase).toBe('bilinmeyen_arastirildi');
+    expect(trace1.finalSession.finalAnswer).toBe(trace1.synthesizedKnowledgeAnswer);
     expect(trace1.ignoranceReport).not.toBeNull();
     expect(trace1.ignoranceReport!.honestStatement.toLowerCase()).toContain('bilmiyorum');
     expect(trace1.ignoranceReport!.whyUnknown.length).toBeGreaterThanOrEqual(2);
