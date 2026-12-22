@@ -915,6 +915,8 @@ export async function runAutonomousKnowledgePipeline(
     memory: finalMemoryWithLesson,
   });
   const synthesizedKnowledgeAnswer = gatePass.gatedAnswer;
+  // The console renders finalSession.finalAnswer; keep it in sync with the researched, gated answer.
+  finalSession.finalAnswer = synthesizedKnowledgeAnswer;
   finalSession.gatekeeper = gatePass.gatekeeper;
 
   const synthProf = ACRA_AGENT_PROFILES['acra-uzman-sentez'];
