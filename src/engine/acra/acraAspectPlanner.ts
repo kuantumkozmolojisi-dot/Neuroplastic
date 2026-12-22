@@ -61,7 +61,7 @@ const ASPECT_EVIDENCE_PATTERNS: Record<KnowledgeAspect, RegExp> = {
 };
 
 const ASPECT_QUERY_SUFFIX: Record<KnowledgeAspect, string> = {
-  tanim: '',
+  tanim: 'tanımı ve özellikleri',
   fayda_islev: 'faydaları',
   nasil_calisir: 'nasıl çalışır',
   ozellik: 'özellikleri',
