@@ -52,7 +52,7 @@ export function AgentRosterPanel({session, running}: AgentRosterPanelProps) {
       </div>
 
       <div className="relative grid grid-cols-1 gap-2.5 p-4 sm:grid-cols-2 xl:grid-cols-4 md:p-5">
-        {SPECIALIST_CATALOG_ORDERED.map((agent, index) => {
+        {SPECIALIST_CATALOG_ORDERED.map((agent) => {
           const used = usedIds.has(agent.id);
           const isGate = agent.tier === 'kapici';
           return (
