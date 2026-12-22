@@ -1250,10 +1250,10 @@ export default function App() {
                   onClick={() => {
                     setActiveTab(item.id);
                   }}
-                  className={`relative py-1 whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  className={`relative rounded-xl px-4 py-2 whitespace-nowrap shrink-0 transition-all cursor-pointer ${
                     active
-                      ? 'text-slate-900 dark:text-white'
-                      : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                      ? 'bg-white text-slate-900 shadow-sm dark:bg-white/10 dark:text-white'
+                      : 'text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-slate-100'
                   }`}
                 >
                   {item.label}
