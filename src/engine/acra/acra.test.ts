@@ -3,6 +3,7 @@ import {createInitialAcraMemory} from './acraMemory';
 import {runBasliderAcra} from './basliderCore';
 import {
   appendAuditedReasoning,
+  detectKnowledgeGap,
   runAutonomousKnowledgePipeline,
   runDepotIntakeRouter,
   verifyDepotDispatchesAndDeliver,
@@ -264,6 +265,27 @@ describe('BAŞLİDER ACRA 1.0 — Otonom Bilişsel Çekirdek ve Doğrulama Testl
     expect(trace2.phase).toBe('yerelden_bilindi');
     expect(trace2.ignoranceReport).toBeNull();
     expect(trace2.synthesizedKnowledgeAnswer.toLowerCase()).toContain('elma');
+  });
+
+  it('Tek bir ezberlenmiş cümleyi yeterli bilgi saymaz; araştırma boşluğunu açık tutar', () => {
+    const memory = createInitialAcraMemory();
+    memory.semantic.facts.push({
+      id: 'single-elma-fact',
+      subject: 'elma',
+      relation: 'definition_fact',
+      object: 'meyve',
+      polarity: 1,
+      quantifier: 'tekil',
+      rawText: 'Elma bir meyvedir.',
+      source: 'semantik_bellek',
+      evidenceIds: ['topic:elma', 'https://example.org/elma'],
+      confidence: 0.92,
+      auditStatus: 'onaylandi',
+    });
+
+    const gap = detectKnowledgeGap('Elma nedir?', memory);
+    expect(gap).not.toBeNull();
+    expect(gap?.honestStatement).toContain('araştırmalıyım');
   });
 
   it('13. Doğrulama & Teslimat Denetçisi hatalı yönlendirilen paketi onarır, çelişkili veya düşük kaliteli bilgiyi Semantik Belleğe sokmadan iade eder', () => {
