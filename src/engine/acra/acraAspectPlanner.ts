@@ -231,13 +231,24 @@ export function analyzeKnowledgeAspectGap(
   );
 
   const hasTopicInMemory = matchingTopicFacts.length > 0 || matchingRules.length > 0;
-  // For 'tanim', any clean verified definitional fact covers it; for specific facets (like fayda_islev),
-  // we REQUIRE verified sentences that actually carry aspect-specific evidence!
+
+  // A single memorized sentence is a recall, not enough evidence for a useful answer.
+  // Count distinct statements so duplicate imports cannot fake coverage.
+  const uniqueTopicFactCount = new Set(
+    matchingTopicFacts.map((fact) => foldTurkish(fact.rawText.trim()).replace(/\s+/g, ' ')),
+  ).size;
+  const uniqueAspectFactCount = new Set(
+    matchingAspectFacts.map((fact) => foldTurkish(fact.rawText.trim()).replace(/\s+/g, ' ')),
+  ).size;
+
+  // For a definition, require at least two distinct verified statements and at least
+  // one genuinely definitional statement. For narrower aspects, require two distinct
+  // aspect-matching statements. One learned sentence must never suppress research.
   const hasAspectCoverageInMemory =
     aspect === 'tanim'
-      ? matchingTopicFacts.some((f) => factMatchesAspect(f.rawText, 'tanim') || f.rawText.length >= 35) ||
-        matchingRules.length > 0
-      : matchingAspectFacts.length > 0;
+      ? uniqueTopicFactCount >= 2 &&
+        matchingTopicFacts.some((fact) => factMatchesAspect(fact.rawText, 'tanim'))
+      : uniqueAspectFactCount >= 2;
 
   const suggestedSearchQueries =
     aspect === 'tanim'
