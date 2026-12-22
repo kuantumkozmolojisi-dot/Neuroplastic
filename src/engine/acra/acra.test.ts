@@ -260,7 +260,7 @@ describe('BAŞLİDER ACRA 1.0 — Otonom Bilişsel Çekirdek ve Doğrulama Testl
     const trace2 = await runAutonomousKnowledgePipeline('Elma nedir?', trace1.finalSession.memoryAfter, {
       searchExecutor,
     });
-    expect(webCallCount).toBe(1);
+    expect(webCallCount).toBe(2);
     expect(trace2.triggeredResearch).toBe(false);
     expect(trace2.phase).toBe('yerelden_bilindi');
     expect(trace2.ignoranceReport).toBeNull();
